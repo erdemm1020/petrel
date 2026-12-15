@@ -1,0 +1,78 @@
+// Petrel : le navigateur (fenêtre, onglets, navigation, thème, disposition).
+#pragma once
+
+#import "petrel.h"
+#import "tab.h"
+#import "theme.h"
+#import "widgets.h"
+
+@class PLayout;
+
+@interface PBrowser : NSObject <PTabDelegate, PTabListHost, WKNavigationDelegate, WKUIDelegate,
+                                WKDownloadDelegate, NSWindowDelegate, NSMenuItemValidation>
+@property(nonatomic, readonly) NSWindow *window;
+@property(nonatomic, readonly) NSView *root;
+@property(nonatomic, readonly) NSArray<PTab *> *tabs;
+@property(nonatomic, readonly) PTab *selected;
+@property(nonatomic, readonly) PTheme *theme;
+@property(nonatomic, readonly, copy) NSString *layoutIdentifier;
+
+- (void)start;
+- (void)saveSession;
+- (void)openURLs:(NSArray<NSURL *> *)urls;
+
+// Onglets.
+- (PTab *)openTab:(NSURL *)url private:(BOOL)priv select:(BOOL)select;
+- (PTab *)openTab:(NSURL *)url select:(BOOL)select;  // nil : page d'accueil
+- (void)closeTab:(PTab *)tab;
+- (void)selectTab:(PTab *)tab;
+
+// Navigation.
+- (void)navigateInput:(NSString *)text;  // URL ou recherche, via le cœur Rust
+- (void)focusPage;
+
+// Apparence.
+- (void)setTheme:(PTheme *)theme animated:(BOOL)animated;
+- (void)setLayoutIdentifier:(NSString *)identifier animated:(BOOL)animated;
+- (void)relayoutAnimated:(BOOL)animated;
+- (void)toast:(NSString *)text symbol:(NSString *)symbol top:(BOOL)top action:(void (^)(void))action;
+
+// Actions (menus, boutons, palette).
+- (void)setStyle:(NSString *)kind choice:(NSString *)choice;  // kind : corners, density, motion, text
+- (void)newTab:(id)sender;
+- (void)newPrivateTab:(id)sender;
+- (void)closeCurrentTab:(id)sender;
+- (void)reopenClosedTab:(id)sender;
+- (void)nextTab:(id)sender;
+- (void)previousTab:(id)sender;
+- (void)selectTabByNumber:(NSMenuItem *)sender;  // tag 1…9 (9 : dernier)
+- (void)goBack:(id)sender;
+- (void)goForward:(id)sender;
+- (void)reloadOrStop:(id)sender;
+- (void)reloadPage:(id)sender;
+- (void)focusAddress:(id)sender;
+- (void)toggleFavorite:(id)sender;  // ajoute ou retire la page courante des favoris
+- (void)openFavorite:(NSString *)url newTab:(BOOL)newTab;
+- (void)removeFavorite:(NSString *)url;
+- (void)checkForUpdates:(id)sender;  // vérifie, ou ouvre la page de la mise à jour déjà connue
+- (void)toggleDownloads:(id)sender;  // ⌘⇧J : panneau des téléchargements
+- (void)showHistory:(id)sender;  // ⌘Y : page « Historique » dans un onglet
+- (void)findInPage:(id)sender;  // ⌘F
+- (void)findNext:(id)sender;
+- (void)findPrevious:(id)sender;
+- (void)showPalette:(id)sender;
+- (void)showSettings:(id)sender;
+- (void)showTutorial:(id)sender;
+- (void)chooseLayout:(NSMenuItem *)sender;  // representedObject : identifiant
+- (void)chooseTheme:(NSMenuItem *)sender;
+- (void)toggleSidebar:(id)sender;
+- (void)zoomIn:(id)sender;
+- (void)zoomOut:(id)sender;
+- (void)zoomReset:(id)sender;
+- (void)makeDefaultBrowser:(id)sender;
+- (void)clearHistory:(id)sender;
+
+#ifdef PETREL_DEBUG
+- (void)runDebugScript:(NSString *)script;  // builds de débogage seulement
+#endif
+@end

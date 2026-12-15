@@ -1,0 +1,726 @@
+//! Frontière C entre le cœur Rust et la coque Objective-C++ (`src/native/*.mm`).
+//!
+//! Toute chaîne rendue appartient à Rust : l'appelant la rend via `petrel_string_free`.
+
+use std::borrow::Cow;
+use std::ffi::{CStr, CString, c_char, c_int};
+use std::ptr;
+
+use crate::{
+    bookmarks, downloads, history, history_page, omnibox, recovery, start_page, store, style,
+    update,
+};
+
+unsafe extern "C" {
+    /// Ouvre l'application et bloque jusqu'à sa fermeture.
+    fn petrel_run() -> c_int;
+}
+
+/// Lance l'interface native.
+pub fn run() -> i32 {
+    // SAFETY : l'appel ne prend aucun pointeur.
+    unsafe { petrel_run() }
+}
+
+/// # Safety
+/// `ptr` doit être NULL ou une chaîne C terminée par NUL, valide pour `'a`.
+unsafe fn text<'a>(ptr: *const c_char) -> Cow<'a, str> {
+    if ptr.is_null() {
+        Cow::Borrowed("")
+    } else {
+        // SAFETY : garanti par l'appelant.
+        unsafe { CStr::from_ptr(ptr) }.to_string_lossy()
+    }
+}
+
+fn give(value: String) -> *mut c_char {
+    CString::new(value).map_or(ptr::null_mut(), CString::into_raw)
+}
+
+/// Résout une saisie de la barre d'adresse en URL.
+///
+/// # Safety
+/// `input` doit être NULL ou une chaîne C terminée par NUL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn petrel_resolve(input: *const c_char) -> *mut c_char {
+    give(omnibox::resolve(&unsafe { text(input) }))
+}
+
+/// Forme courte d'une adresse (`example.com`).
+///
+/// # Safety
+/// `url` doit être NULL ou une chaîne C terminée par NUL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn petrel_display(url: *const c_char) -> *mut c_char {
+    give(omnibox::display_host(&unsafe { text(url) }))
+}
+
+/// Lit un réglage. Rend NULL s'il n'existe pas.
+///
+/// # Safety
+/// `key` doit être NULL ou une chaîne C terminée par NUL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn petrel_setting_get(key: *const c_char) -> *mut c_char {
+    let key = unsafe { text(key) };
+    store::global()
+        .get(&key)
+        .map_or(ptr::null_mut(), |v| give(v.to_owned()))
+}
+
+/// Écrit un réglage sur disque (au mieux : une erreur d'écriture n'interrompt pas l'app).
+///
+/// # Safety
+/// `key` et `value` doivent être NULL ou des chaînes C terminées par NUL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn petrel_setting_set(key: *const c_char, value: *const c_char) {
+    let (key, value) = unsafe { (text(key), text(value)) };
+    if let Err(error) = store::global().set(&key, &value) {
+        eprintln!("petrel : réglage « {key} » non enregistré : {error}");
+    }
+}
+
+/// HTML de la page « Nouvel onglet ».
+///
+/// # Safety
+/// Chaque pointeur doit être NULL ou une chaîne C terminée par NUL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn petrel_start_page(
+    background: *const c_char,
+    text_color: *const c_char,
+    dim: *const c_char,
+    accent: *const c_char,
+    field: *const c_char,
+    dark: c_int,
+    private: c_int,
+    corner: f64,
+) -> *mut c_char {
+    let (background, text_color, dim, accent, field) = unsafe {
+        (
+            text(background),
+            text(text_color),
+            text(dim),
+            text(accent),
+            text(field),
+        )
+    };
+    give(start_page::html(&start_page::Colors {
+        background: &background,
+        text: &text_color,
+        dim: &dim,
+        accent: &accent,
+        field: &field,
+        dark: dark != 0,
+        private: private != 0,
+        corner,
+    }))
+}
+
+/// Note la visite d'une page (ignorée si ce n'est pas une page web).
+///
+/// # Safety
+/// `url` et `title` doivent être NULL ou des chaînes C terminées par NUL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn petrel_history_visit(url: *const c_char, title: *const c_char) {
+    let (url, title) = unsafe { (text(url), text(title)) };
+    history::global().visit(&url, &title, history::now());
+}
+
+/// Pages de l'historique qui correspondent à `query`, une par ligne : `adresse \t titre`.
+///
+/// # Safety
+/// `query` doit être NULL ou une chaîne C terminée par NUL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn petrel_history_query(query: *const c_char, limit: c_int) -> *mut c_char {
+    let query = unsafe { text(query) };
+    let limit = usize::try_from(limit).unwrap_or(0).min(50);
+    let history = history::global();
+    give(
+        history
+            .query(&query, limit, history::now())
+            .iter()
+            .map(|e| format!("{}\t{}\n", e.url, e.title))
+            .collect(),
+    )
+}
+
+/// Efface tout l'historique.
+#[unsafe(no_mangle)]
+pub extern "C" fn petrel_history_clear() {
+    history::global().clear();
+}
+
+/// Écrit l'historique sur disque (à la fermeture).
+#[unsafe(no_mangle)]
+pub extern "C" fn petrel_history_flush() {
+    if let Err(error) = history::global().flush() {
+        eprintln!("petrel : historique non enregistré : {error}");
+    }
+}
+
+/// Dossier de données de Petrel (réglages, historique, icônes).
+#[unsafe(no_mangle)]
+pub extern "C" fn petrel_data_dir() -> *mut c_char {
+    give(store::data_dir().to_string_lossy().into_owned())
+}
+
+/// Réglages d'apparence, une ligne par réglage : `id \t titre \t explication \t choix actuel`.
+#[unsafe(no_mangle)]
+pub extern "C" fn petrel_style_kinds() -> *mut c_char {
+    let store = store::global();
+    give(
+        style::KINDS
+            .iter()
+            .map(|k| {
+                let stored = store.get(&style::setting_key(k));
+                let now = style::current(k, stored).id;
+                format!("{}\t{}\t{}\t{}\n", k.id, k.title, k.hint, now)
+            })
+            .collect(),
+    )
+}
+
+/// Choix d'un réglage d'apparence, une ligne par choix : `id \t libellé`. NULL si inconnu.
+///
+/// # Safety
+/// `kind` doit être NULL ou une chaîne C terminée par NUL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn petrel_style_choices(kind: *const c_char) -> *mut c_char {
+    let kind = unsafe { text(kind) };
+    style::kind(&kind).map_or(ptr::null_mut(), |k| {
+        give(
+            k.choices
+                .iter()
+                .map(|c| format!("{}\t{}\n", c.id, c.label))
+                .collect(),
+        )
+    })
+}
+
+/// Coefficient du choix actuel d'un réglage d'apparence (1.0 si le réglage est inconnu).
+///
+/// # Safety
+/// `kind` doit être NULL ou une chaîne C terminée par NUL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn petrel_style_scale(kind: *const c_char) -> f64 {
+    let kind = unsafe { text(kind) };
+    style::kind(&kind).map_or(1.0, |k| {
+        let store = store::global();
+        style::current(k, store.get(&style::setting_key(k))).scale
+    })
+}
+
+/// Ajoute la page aux favoris ou l'en retire. 1 : ajoutée, 0 : retirée, -1 : refusée.
+///
+/// # Safety
+/// `url` et `title` doivent être NULL ou des chaînes C terminées par NUL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn petrel_bookmark_toggle(url: *const c_char, title: *const c_char) -> c_int {
+    let (url, title) = unsafe { (text(url), text(title)) };
+    match bookmarks::global().toggle(&url, &title) {
+        Some(true) => 1,
+        Some(false) => 0,
+        None => -1,
+    }
+}
+
+/// 1 si la page est dans les favoris.
+///
+/// # Safety
+/// `url` doit être NULL ou une chaîne C terminée par NUL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn petrel_bookmark_contains(url: *const c_char) -> c_int {
+    c_int::from(bookmarks::global().contains(&unsafe { text(url) }))
+}
+
+/// Retire une page des favoris.
+///
+/// # Safety
+/// `url` doit être NULL ou une chaîne C terminée par NUL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn petrel_bookmark_remove(url: *const c_char) {
+    bookmarks::global().remove(&unsafe { text(url) });
+}
+
+/// Les favoris, dans l'ordre, une ligne chacun : `adresse \t titre`.
+#[unsafe(no_mangle)]
+pub extern "C" fn petrel_bookmark_list() -> *mut c_char {
+    give(
+        bookmarks::global()
+            .list()
+            .iter()
+            .map(|b| format!("{}\t{}\n", b.url, b.title))
+            .collect(),
+    )
+}
+
+/// Déplace un favori à la position `index`. 1 si l'ordre a changé.
+///
+/// # Safety
+/// `url` doit être NULL ou une chaîne C terminée par NUL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn petrel_bookmark_move(url: *const c_char, index: c_int) -> c_int {
+    let url = unsafe { text(url) };
+    let index = usize::try_from(index).unwrap_or(0);
+    c_int::from(bookmarks::global().move_to(&url, index))
+}
+
+/// Page « Historique » pour `query`, aux couleurs du thème. `tz_offset` : secondes d'avance du
+/// fuseau local sur UTC.
+///
+/// # Safety
+/// Chaque pointeur doit être NULL ou une chaîne C terminée par NUL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn petrel_history_page(
+    background: *const c_char,
+    text_color: *const c_char,
+    dim: *const c_char,
+    accent: *const c_char,
+    field: *const c_char,
+    dark: c_int,
+    corner: f64,
+    query: *const c_char,
+    tz_offset: i64,
+) -> *mut c_char {
+    let (background, text_color, dim, accent, field, query) = unsafe {
+        (
+            text(background),
+            text(text_color),
+            text(dim),
+            text(accent),
+            text(field),
+            text(query),
+        )
+    };
+    let now = history::now();
+    let (entries, total) = history::global().recent(&query, history_page::LIMIT);
+    give(history_page::html(
+        &start_page::Colors {
+            background: &background,
+            text: &text_color,
+            dim: &dim,
+            accent: &accent,
+            field: &field,
+            dark: dark != 0,
+            private: false,
+            corner,
+        },
+        &entries,
+        total,
+        &query,
+        tz_offset,
+        now,
+    ))
+}
+
+/// Retire une page de l'historique. 1 si elle y était.
+///
+/// # Safety
+/// `url` doit être NULL ou une chaîne C terminée par NUL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn petrel_history_remove(url: *const c_char) -> c_int {
+    c_int::from(history::global().remove(&unsafe { text(url) }))
+}
+
+/// Retire de l'historique toutes les pages d'un site. Rend leur nombre.
+///
+/// # Safety
+/// `host` doit être NULL ou une chaîne C terminée par NUL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn petrel_history_remove_host(host: *const c_char) -> c_int {
+    c_int::try_from(history::global().remove_host(&unsafe { text(host) })).unwrap_or(c_int::MAX)
+}
+
+/// Note un téléchargement terminé.
+///
+/// # Safety
+/// `path` et `url` doivent être NULL ou des chaînes C terminées par NUL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn petrel_download_add(path: *const c_char, url: *const c_char, size: u64) {
+    let (path, url) = unsafe { (text(path), text(url)) };
+    downloads::global().add(&path, &url, size, history::now());
+}
+
+/// Les téléchargements notés, le plus récent d'abord : `date \t taille \t chemin \t adresse`.
+#[unsafe(no_mangle)]
+pub extern "C" fn petrel_download_list() -> *mut c_char {
+    give(
+        downloads::global()
+            .list()
+            .iter()
+            .map(|d| format!("{}\t{}\t{}\t{}\n", d.time, d.size, d.path, d.url))
+            .collect(),
+    )
+}
+
+/// Retire un téléchargement de la liste (le fichier reste).
+///
+/// # Safety
+/// `path` doit être NULL ou une chaîne C terminée par NUL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn petrel_download_remove(path: *const c_char) {
+    downloads::global().remove(&unsafe { text(path) });
+}
+
+/// Vide la liste des téléchargements (les fichiers restent).
+#[unsafe(no_mangle)]
+pub extern "C" fn petrel_download_clear() {
+    downloads::global().clear();
+}
+
+/// Numéro de version de Petrel.
+#[unsafe(no_mangle)]
+pub extern "C" fn petrel_version() -> *mut c_char {
+    give(update::CURRENT.to_owned())
+}
+
+/// Adresse de l'API qui donne la dernière publication.
+#[unsafe(no_mangle)]
+pub extern "C" fn petrel_update_url() -> *mut c_char {
+    give(update::LATEST_API.to_owned())
+}
+
+/// Page des publications.
+#[unsafe(no_mangle)]
+pub extern "C" fn petrel_releases_url() -> *mut c_char {
+    give(update::RELEASES_PAGE.to_owned())
+}
+
+/// Compare la réponse de l'API à la version installée : `available \t version \t adresse`,
+/// `current` (à jour) ou `invalid`.
+///
+/// # Safety
+/// `json` doit être NULL ou une chaîne C terminée par NUL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn petrel_update_check(json: *const c_char) -> *mut c_char {
+    let json = unsafe { text(json) };
+    give(match update::evaluate(&json, update::CURRENT) {
+        update::Outcome::Available { version, url } => format!("available\t{version}\t{url}"),
+        update::Outcome::Current => "current".to_owned(),
+        update::Outcome::Invalid => "invalid".to_owned(),
+    })
+}
+
+/// Faut-il vérifier les mises à jour ? `last` : date de la dernière vérification (secondes), ou
+/// un nombre négatif si elle n'a jamais eu lieu.
+#[unsafe(no_mangle)]
+pub extern "C" fn petrel_update_due(last: i64, auto: c_int) -> c_int {
+    c_int::from(update::due(
+        history::now(),
+        u64::try_from(last).ok(),
+        auto != 0,
+    ))
+}
+
+/// À appeler au lancement. 0 : normal ; 1 : le lancement précédent s'est arrêté brutalement ;
+/// 2 : plusieurs arrêts brutaux de suite.
+#[unsafe(no_mangle)]
+pub extern "C" fn petrel_launch_begin() -> c_int {
+    let mut store = store::global();
+    let was_running = store.get("running").is_some_and(|v| !v.is_empty());
+    let crashes = store
+        .get("crashes")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    let (launch, crashes) = recovery::classify(was_running, crashes);
+    let _ = store.set("running", "1");
+    let _ = store.set(
+        "crashes",
+        &if crashes == 0 {
+            String::new()
+        } else {
+            crashes.to_string()
+        },
+    );
+    launch as c_int
+}
+
+/// À appeler à la fermeture normale : le prochain lancement ne verra pas de plantage.
+#[unsafe(no_mangle)]
+pub extern "C" fn petrel_launch_end() {
+    let mut store = store::global();
+    let _ = store.set("running", "");
+    let _ = store.set("crashes", "");
+}
+
+/// Libère une chaîne produite par une fonction `petrel_*` de ce module.
+///
+/// # Safety
+/// `s` doit être NULL ou venir de ce module, et n'être libéré qu'une fois.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn petrel_string_free(s: *mut c_char) {
+    if !s.is_null() {
+        // SAFETY : pointeur issu de `CString::into_raw` dans `give`.
+        drop(unsafe { CString::from_raw(s) });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// L'historique est global au processus : les tests qui le modifient passent un par un.
+    fn history_lock() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn c(text: &str) -> CString {
+        CString::new(text).unwrap()
+    }
+
+    /// Dossier de données commun aux tests : les magasins globaux s'ouvrent une seule fois par processus.
+    fn test_dir() -> std::path::PathBuf {
+        static DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+        DIR.get_or_init(|| {
+            let dir = std::env::temp_dir().join(format!("petrel-ffi-{}", std::process::id()));
+            // SAFETY : posé une seule fois, avant tout accès aux magasins globaux.
+            unsafe { std::env::set_var("PETREL_DATA_DIR", &dir) };
+            dir
+        })
+        .clone()
+    }
+
+    fn take(raw: *mut c_char) -> String {
+        assert!(!raw.is_null());
+        let out = unsafe { CStr::from_ptr(raw) }.to_str().unwrap().to_owned();
+        unsafe { petrel_string_free(raw) };
+        out
+    }
+
+    #[test]
+    fn resolve_round_trips_through_the_c_boundary() {
+        let input = CString::new("rust lang").unwrap();
+        let out = take(unsafe { petrel_resolve(input.as_ptr()) });
+        assert_eq!(out, "https://www.google.com/search?q=rust+lang");
+    }
+
+    #[test]
+    fn null_input_means_home() {
+        assert_eq!(
+            take(unsafe { petrel_resolve(ptr::null()) }),
+            omnibox::HOME_URL
+        );
+    }
+
+    #[test]
+    fn display_goes_through_the_boundary() {
+        let input = CString::new("https://www.example.com/x").unwrap();
+        assert_eq!(
+            take(unsafe { petrel_display(input.as_ptr()) }),
+            "example.com"
+        );
+    }
+
+    #[test]
+    fn start_page_goes_through_the_boundary() {
+        let c = |s: &str| CString::new(s).unwrap();
+        let (bg, fg, dim, accent, field) =
+            (c("#101010"), c("#fafafa"), c("#888"), c("#f60"), c("#222"));
+        let page = take(unsafe {
+            petrel_start_page(
+                bg.as_ptr(),
+                fg.as_ptr(),
+                dim.as_ptr(),
+                accent.as_ptr(),
+                field.as_ptr(),
+                1,
+                0,
+                1.0,
+            )
+        });
+        assert!(page.contains("#101010") && page.contains("petrel://go"));
+        assert!(!page.contains("Navigation privée"));
+        let private = take(unsafe {
+            petrel_start_page(
+                bg.as_ptr(),
+                fg.as_ptr(),
+                dim.as_ptr(),
+                accent.as_ptr(),
+                field.as_ptr(),
+                1,
+                1,
+                1.0,
+            )
+        });
+        assert!(private.contains("Navigation privée"));
+    }
+
+    #[test]
+    fn history_goes_through_the_boundary() {
+        let _lock = history_lock();
+        let dir = test_dir();
+        assert_eq!(take(petrel_data_dir()), dir.to_string_lossy());
+        let url = CString::new("https://example.com/x").unwrap();
+        let title = CString::new("Titre").unwrap();
+        unsafe { petrel_history_visit(url.as_ptr(), title.as_ptr()) };
+        let query = CString::new("titre").unwrap();
+        let out = take(unsafe { petrel_history_query(query.as_ptr(), 5) });
+        assert_eq!(out, "https://example.com/x\tTitre\n");
+        petrel_history_flush();
+        assert!(dir.join("history.tsv").exists());
+        petrel_history_clear();
+        assert_eq!(take(unsafe { petrel_history_query(query.as_ptr(), 5) }), "");
+    }
+
+    #[test]
+    fn style_goes_through_the_boundary() {
+        let kinds = take(petrel_style_kinds());
+        assert_eq!(kinds.lines().count(), style::KINDS.len());
+        assert!(kinds.contains("corners\tArrondis\t"));
+        let corners = CString::new("corners").unwrap();
+        let choices = take(unsafe { petrel_style_choices(corners.as_ptr()) });
+        assert!(choices.starts_with("carre\tCarré\n"));
+        let unknown = CString::new("couleur").unwrap();
+        assert!(unsafe { petrel_style_choices(unknown.as_ptr()) }.is_null());
+        assert_eq!(unsafe { petrel_style_scale(unknown.as_ptr()) }, 1.0);
+        assert!(unsafe { petrel_style_scale(corners.as_ptr()) } >= 0.0);
+    }
+
+    #[test]
+    fn bookmarks_go_through_the_boundary() {
+        let _dir = test_dir();
+        let url = CString::new("https://example.com/").unwrap();
+        let title = CString::new("Exemple").unwrap();
+        assert_eq!(unsafe { petrel_bookmark_contains(url.as_ptr()) }, 0);
+        assert_eq!(
+            unsafe { petrel_bookmark_toggle(url.as_ptr(), title.as_ptr()) },
+            1
+        );
+        assert_eq!(unsafe { petrel_bookmark_contains(url.as_ptr()) }, 1);
+        assert_eq!(
+            take(petrel_bookmark_list()),
+            "https://example.com/\tExemple\n"
+        );
+        assert_eq!(
+            unsafe { petrel_bookmark_toggle(url.as_ptr(), title.as_ptr()) },
+            0
+        );
+        let bad = CString::new("about:blank").unwrap();
+        assert_eq!(
+            unsafe { petrel_bookmark_toggle(bad.as_ptr(), title.as_ptr()) },
+            -1
+        );
+        assert_eq!(take(petrel_bookmark_list()), "");
+        unsafe { petrel_bookmark_remove(url.as_ptr()) };
+    }
+
+    #[test]
+    fn history_management_goes_through_the_boundary() {
+        let _lock = history_lock();
+        let _dir = test_dir();
+        let (a, b) = (
+            c("https://gestion.example/a"),
+            c("https://www.gestion.example/b"),
+        );
+        let title = c("Titre");
+        unsafe {
+            petrel_history_visit(a.as_ptr(), title.as_ptr());
+            petrel_history_visit(b.as_ptr(), title.as_ptr());
+        }
+        let page = |q: &str| {
+            let (bg, fg, dim, accent, field, q) = (
+                c("#101010"),
+                c("#fafafa"),
+                c("#888"),
+                c("#f60"),
+                c("#222"),
+                c(q),
+            );
+            take(unsafe {
+                petrel_history_page(
+                    bg.as_ptr(),
+                    fg.as_ptr(),
+                    dim.as_ptr(),
+                    accent.as_ptr(),
+                    field.as_ptr(),
+                    1,
+                    1.0,
+                    q.as_ptr(),
+                    0,
+                )
+            })
+        };
+        assert!(page("gestion.example").contains("2 pages."));
+        assert_eq!(unsafe { petrel_history_remove(a.as_ptr()) }, 1);
+        assert_eq!(unsafe { petrel_history_remove(a.as_ptr()) }, 0);
+        let host = c("gestion.example");
+        assert_eq!(unsafe { petrel_history_remove_host(host.as_ptr()) }, 1);
+        assert!(page("gestion.example").contains("Aucun résultat."));
+    }
+
+    #[test]
+    fn bookmarks_can_be_reordered() {
+        let _dir = test_dir();
+        let (a, b) = (c("https://ordre-a.example/"), c("https://ordre-b.example/"));
+        let t = c("t");
+        unsafe {
+            petrel_bookmark_toggle(a.as_ptr(), t.as_ptr());
+            petrel_bookmark_toggle(b.as_ptr(), t.as_ptr());
+            assert_eq!(petrel_bookmark_move(b.as_ptr(), 0), 1);
+            assert_eq!(petrel_bookmark_move(b.as_ptr(), 0), 0);
+            assert_eq!(
+                petrel_bookmark_move(b.as_ptr(), -5),
+                0,
+                "un index négatif vaut 0"
+            );
+        }
+        let list = take(petrel_bookmark_list());
+        assert!(list.find("ordre-b").unwrap() < list.find("ordre-a").unwrap());
+        unsafe {
+            petrel_bookmark_remove(a.as_ptr());
+            petrel_bookmark_remove(b.as_ptr());
+        }
+    }
+
+    #[test]
+    fn downloads_are_listed_newest_first_and_removed_from_the_list_only() {
+        let _dir = test_dir();
+        let (one, two) = (c("/tmp/petrel-ffi-un.bin"), c("/tmp/petrel-ffi-deux.bin"));
+        let url = c("https://a.example/f");
+        unsafe {
+            petrel_download_add(one.as_ptr(), url.as_ptr(), 10);
+            petrel_download_add(two.as_ptr(), url.as_ptr(), 20);
+        }
+        let list = take(petrel_download_list());
+        assert!(list.find("deux").unwrap() < list.find("un.bin").unwrap());
+        assert!(list.contains("\t20\t/tmp/petrel-ffi-deux.bin\thttps://a.example/f"));
+        unsafe { petrel_download_remove(one.as_ptr()) };
+        assert!(!take(petrel_download_list()).contains("un.bin"));
+        petrel_download_clear();
+        assert_eq!(take(petrel_download_list()), "");
+    }
+
+    #[test]
+    fn update_check_reports_through_the_boundary() {
+        assert_eq!(take(petrel_version()), update::CURRENT);
+        let newer = c("{\"tag_name\": \"v99.0.0\"}");
+        let same = c(&format!("{{\"tag_name\": \"v{}\"}}", update::CURRENT));
+        let junk = c("<html>");
+        unsafe {
+            assert!(
+                take(petrel_update_check(newer.as_ptr()))
+                    .starts_with("available\t99.0.0\thttps://")
+            );
+            assert_eq!(take(petrel_update_check(same.as_ptr())), "current");
+            assert_eq!(take(petrel_update_check(junk.as_ptr())), "invalid");
+        }
+        assert_eq!(petrel_update_due(-1, 1), 1);
+        assert_eq!(petrel_update_due(-1, 0), 0);
+        assert_eq!(
+            petrel_update_due(i64::try_from(history::now()).unwrap(), 1),
+            0
+        );
+    }
+
+    #[test]
+    fn launch_flag_detects_a_crash_until_a_clean_exit() {
+        let _dir = test_dir();
+        petrel_launch_end();
+        assert_eq!(petrel_launch_begin(), 0);
+        assert_eq!(petrel_launch_begin(), 1, "pas de fin propre : plantage");
+        assert_eq!(petrel_launch_begin(), 2, "deux de suite");
+        petrel_launch_end();
+        assert_eq!(petrel_launch_begin(), 0);
+        petrel_launch_end();
+    }
+}

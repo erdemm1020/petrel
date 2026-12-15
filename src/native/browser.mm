@@ -1,0 +1,1433 @@
+#import "browser.h"
+
+#import "favicon.h"
+#import "downloads.h"
+#import "find.h"
+#import "update.h"
+#import "layouts.h"
+#import "overlay.h"
+#import "palette.h"
+
+using namespace petrel;
+
+namespace {
+
+NSString *const kDefaultTheme = @"aube";
+NSString *const kDefaultLayout = @"classic";
+
+bool IsWebScheme(NSString *scheme) {
+  static NSSet<NSString *> *const kSchemes =
+      [NSSet setWithObjects:@"http", @"https", @"about", @"file", @"blob", @"data", @"javascript", nil];
+  return [kSchemes containsObject:scheme];
+}
+
+bool IsHTTP(NSURL *url) {
+  NSString *scheme = url.scheme.lowercaseString;
+  return [scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"];
+}
+
+NSString *HTMLEscape(NSString *text) {
+  NSString *out = [text stringByReplacingOccurrencesOfString:@"&" withString:@"&amp;"];
+  out = [out stringByReplacingOccurrencesOfString:@"<" withString:@"&lt;"];
+  out = [out stringByReplacingOccurrencesOfString:@">" withString:@"&gt;"];
+  return [out stringByReplacingOccurrencesOfString:@"\"" withString:@"&quot;"];
+}
+
+NSString *Hex(NSColor *color) {
+  NSColor *rgb = [color colorUsingColorSpace:NSColorSpace.sRGBColorSpace] ?: color;
+  return [NSString stringWithFormat:@"#%02X%02X%02X", (int)lround(rgb.redComponent * 255),
+                                    (int)lround(rgb.greenComponent * 255), (int)lround(rgb.blueComponent * 255)];
+}
+
+// WebKit n'ajoute pas « Version/x Safari/y » au User-Agent d'une app embarquée, et Google
+// répond alors par sa page « HTML de base ». On annonce la version réelle de Safari.
+NSString *SafariToken() {
+  NSURL *safari = [NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:@"com.apple.Safari"];
+  NSString *version = [NSBundle bundleWithURL:safari].infoDictionary[@"CFBundleShortVersionString"];
+  return [NSString stringWithFormat:@"Version/%@ Safari/605.1.15", version.length ? version : @"18.0"];
+}
+
+NSString *const kErrorPage =
+    @"<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'><title>Erreur</title>"
+     "<style>:root{color-scheme:{{SCHEME}}}"
+     "body{background:{{BG}};color:{{FG}};font:15px -apple-system,system-ui,sans-serif;max-width:34em;"
+     "margin:18vh auto;padding:0 1.5em}"
+     "h1{font-weight:300;font-size:1.7em}code{word-break:break-all;color:{{DIM}}}"
+     "a{color:{{ACCENT}};text-decoration:none;font-weight:600}</style>"
+     "<h1>Impossible d’ouvrir la page</h1><p><code>{{URL}}</code></p><p>{{MESSAGE}}</p>{{RETRY}}";
+
+}  // namespace
+
+// Vue racine : prévient le navigateur quand sa taille change.
+@interface PRootView : PFlippedView
+@property(nonatomic, copy) void (^onResize)(void);
+@end
+
+@implementation PRootView
+- (void)setFrameSize:(NSSize)size {
+  [super setFrameSize:size];
+  if (_onResize) _onResize();
+}
+@end
+
+@implementation PBrowser {
+  NSWindow *_window;
+  PRootView *_root;
+  PGradientView *_background;
+  PPassthroughView *_chromeHost;
+  PFlippedView *_webCard;
+  PToast *_toast;
+  PFindBar *_find;
+  int _launch;
+
+  NSMutableArray<PTab *> *_tabs;
+  PTab *_selected;
+  NSMutableArray<NSURL *> *_closed;
+
+  PLayout *_layout;
+  NSString *_layoutIdentifier;
+  PTheme *_theme;
+  WKWebViewConfiguration *_config;
+  WKWebViewConfiguration *_privateConfig;  // magasin éphémère ; libéré avec le dernier onglet privé
+  PTab *_lastPublic;                       // dernier onglet non privé choisi (pour la session)
+
+  PPalette *_palette;
+  POverlay *_overlay;
+  NSTimer *_sweepTimer;
+  NSTimer *_saveTimer;
+  PDownloadCenter *_downloadCenter;
+  PDownloadsPanel *_downloadsPanel;
+}
+
+#pragma mark - Accesseurs
+
+- (NSWindow *)window { return _window; }
+- (NSView *)root { return _root; }
+- (NSArray<PTab *> *)tabs { return _tabs; }
+- (PTab *)selected { return _selected; }
+- (PTheme *)theme { return _theme; }
+- (NSString *)layoutIdentifier { return _layoutIdentifier; }
+
+#pragma mark - Démarrage
+
+- (void)start {
+  ReloadStyle();
+  _launch = petrel_launch_begin();  // 1 ou 2 : le lancement précédent s'est mal terminé
+  _tabs = [NSMutableArray array];
+  _closed = [NSMutableArray array];
+  _theme = [PTheme themeWithIdentifier:Setting(@"theme") ?: kDefaultTheme];
+  _layoutIdentifier = kDefaultLayout;
+  NSString *savedLayout = Setting(@"layout");
+  for (NSDictionary *entry in PLayout.catalog) {
+    if ([entry[@"id"] isEqualToString:savedLayout]) _layoutIdentifier = savedLayout;
+  }
+
+  _config = [[WKWebViewConfiguration alloc] init];
+  _config.applicationNameForUserAgent = SafariToken();
+  _config.preferences.elementFullscreenEnabled = YES;
+
+  [self buildWindow];
+  [self restoreSession];
+
+  _layout = [PLayout layoutWithIdentifier:_layoutIdentifier browser:self];
+  [_layout installIn:_chromeHost];
+  [self applyThemeEverywhere];
+  [self relayoutAnimated:NO];
+
+  _palette = [[PPalette alloc] initWithBrowser:self];
+  [_window makeKeyAndOrderFront:nil];
+  [self focusPage];
+
+  __weak PBrowser *weakSelf = self;
+  _sweepTimer = [NSTimer scheduledTimerWithTimeInterval:60 repeats:YES block:^(NSTimer *timer) {
+    [weakSelf sweepInactiveTabs];
+    petrel_history_flush();  // sans effet s'il n'y a rien de nouveau
+  }];
+
+  if (_launch >= 1) {
+    BOOL looping = _launch >= 2;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.7 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+      [weakSelf toast:looping ? @"Petrel s’est arrêté plusieurs fois : tes onglets sont là, sans rechargement"
+                              : @"Petrel s’est arrêté brutalement : ta session est restaurée"
+               symbol:@"arrow.counterclockwise"
+                  top:NO
+               action:nil];
+    });
+  }
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    [weakSelf autoCheckForUpdates];
+  });
+
+  if (![Setting(@"onboarded") isEqualToString:@"1"]) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+      [weakSelf showTutorial:nil];
+    });
+  }
+}
+
+- (void)buildWindow {
+  _window = [[NSWindow alloc]
+      initWithContentRect:NSMakeRect(0, 0, 1280, 820)
+                styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable |
+                          NSWindowStyleMaskResizable | NSWindowStyleMaskFullSizeContentView
+                  backing:NSBackingStoreBuffered
+                    defer:NO];
+  _window.releasedWhenClosed = NO;
+  _window.titlebarAppearsTransparent = YES;
+  _window.titleVisibility = NSWindowTitleHidden;
+  _window.movableByWindowBackground = YES;
+  _window.minSize = NSMakeSize(900, 680);
+  _window.delegate = self;
+  [_window center];
+  _window.frameAutosaveName = @"PetrelMainWindow";
+
+  _root = [[PRootView alloc] initWithFrame:NSMakeRect(0, 0, 1280, 820)];
+  _root.wantsLayer = YES;
+  _window.contentView = _root;
+
+  _background = [[PGradientView alloc] initWithFrame:_root.bounds];
+  _webCard = [[PFlippedView alloc] initWithFrame:_root.bounds];
+  _webCard.wantsLayer = YES;
+  _webCard.layer.masksToBounds = YES;
+  _chromeHost = [[PPassthroughView alloc] initWithFrame:_root.bounds];
+  _toast = [[PToast alloc] init];
+  _find = [[PFindBar alloc] initWithFrame:NSMakeRect(0, 0, PFindBar.preferredSize.width, PFindBar.preferredSize.height)];
+  __weak PBrowser *weakFind = self;
+  _find.onSearch = ^(NSString *query, BOOL backwards, BOOL fresh) { [weakFind searchPage:query backwards:backwards fresh:fresh]; };
+  _find.onClose = ^{ [weakFind closeFind]; };
+  _downloadCenter = [[PDownloadCenter alloc] init];
+  [_downloadCenter loadSaved];
+  _downloadsPanel = [[PDownloadsPanel alloc] initWithCenter:_downloadCenter];
+  _downloadsPanel.onClose = ^{ [weakFind toggleDownloads:nil]; };
+  _downloadCenter.onChange = ^{ [weakFind downloadsChanged]; };
+  for (NSView *view in @[ _background, _webCard, _chromeHost ]) [_root addSubview:view];
+
+  __weak PBrowser *weakSelf = self;
+  _root.onResize = ^{ [weakSelf relayoutAnimated:NO]; };
+}
+
+#pragma mark - Session
+
+- (void)restoreSession {
+  NSString *raw = Setting(@"session") ?: @"";
+  for (NSString *line in [raw componentsSeparatedByString:@"\n"]) {
+    if (line.length == 0) continue;
+    NSRange tab = [line rangeOfString:@"\t"];
+    NSString *address = tab.location == NSNotFound ? line : [line substringToIndex:tab.location];
+    NSString *title = tab.location == NSNotFound ? @"" : [line substringFromIndex:NSMaxRange(tab)];
+    NSURL *url = address.length ? [NSURL URLWithString:address] : nil;
+    if (address.length && !(url && IsWebScheme(url.scheme.lowercaseString))) continue;
+    PTab *restored = [[PTab alloc] initWithURL:url title:title];
+    restored.delegate = self;
+    [_tabs addObject:restored];
+  }
+  if (_tabs.count == 0) {
+    PTab *fresh = [[PTab alloc] initWithURL:nil title:nil];
+    fresh.delegate = self;
+    [_tabs addObject:fresh];
+  }
+  NSInteger active = [Setting(@"session.active") integerValue];
+  _selected = _tabs[(NSUInteger)MAX(0, MIN(active, (NSInteger)_tabs.count - 1))];
+  if (_launch >= 2) {
+    // Plusieurs plantages de suite : les onglets restent là, endormis, mais aucune page ne se charge
+    // d'elle-même. Un onglet vide prend la main.
+    PTab *fresh = [[PTab alloc] initWithURL:nil title:nil];
+    fresh.delegate = self;
+    [_tabs addObject:fresh];
+    _selected = fresh;
+  }
+  _lastPublic = _selected;
+  [self mount:_selected animatedFrom:nil];
+}
+
+- (void)saveSession {
+  [_saveTimer invalidate];
+  _saveTimer = nil;
+  NSMutableArray<NSString *> *lines = [NSMutableArray array];
+  NSUInteger index = 0, position = 0;
+  for (PTab *tab in _tabs) {
+    if (tab.isPrivate) continue;  // les onglets privés ne laissent aucune trace
+    if (tab == (_selected.isPrivate ? _lastPublic : _selected)) index = position;
+    position++;
+    NSString *address = tab.showsStartPage ? @"" : (tab.url.absoluteString ?: @"");
+    NSString *title = [[tab.title ?: @"" stringByReplacingOccurrencesOfString:@"\t" withString:@" "]
+        stringByReplacingOccurrencesOfString:@"\n"
+                                  withString:@" "];
+    [lines addObject:[NSString stringWithFormat:@"%@\t%@", address, title]];
+  }
+  SetSetting(@"session", [lines componentsJoinedByString:@"\n"]);
+  SetSetting(@"session.active", [NSString stringWithFormat:@"%lu", (unsigned long)index]);
+}
+
+- (void)scheduleSave {
+  if (_saveTimer) return;
+  __weak PBrowser *weakSelf = self;
+  _saveTimer = [NSTimer scheduledTimerWithTimeInterval:2.0 repeats:NO block:^(NSTimer *timer) {
+    [weakSelf saveSession];
+  }];
+}
+
+- (void)windowWillClose:(NSNotification *)note {
+  [self saveSession];
+}
+
+#pragma mark - Vues web
+
+- (WKWebView *)makeWebWithConfiguration:(WKWebViewConfiguration *)configuration {
+  WKWebView *web = [[WKWebView alloc] initWithFrame:_webCard.bounds configuration:configuration];
+  web.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+  web.navigationDelegate = self;
+  web.UIDelegate = self;
+  web.allowsBackForwardNavigationGestures = YES;
+  web.allowsMagnification = YES;
+  return web;
+}
+
+- (void)loadStartPage:(PTab *)tab {
+  tab.showsStartPage = YES;
+  tab.failedURL = nil;
+  if ([tab.internalPage isEqualToString:@"history"]) {
+    [self loadHistoryPage:tab query:tab.internalQuery ?: @""];
+    return;
+  }
+  [tab.web loadHTMLString:[_theme startPageHTMLPrivate:tab.isPrivate] baseURL:nil];
+}
+
+// Configuration d'un onglet : les privés partagent un magasin WebKit éphémère (cookies, caches,
+// stockage local en mémoire seulement), créé au premier onglet privé et perdu avec le dernier.
+- (WKWebViewConfiguration *)configurationFor:(PTab *)tab {
+  if (!tab.isPrivate) return _config;
+  if (!_privateConfig) {
+    _privateConfig = [[WKWebViewConfiguration alloc] init];
+    _privateConfig.applicationNameForUserAgent = SafariToken();
+    _privateConfig.preferences.elementFullscreenEnabled = YES;
+    _privateConfig.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
+  }
+  return _privateConfig;
+}
+
+// Crée la vue web d'un onglet endormi. `load` : lui faire charger sa dernière page.
+- (void)wake:(PTab *)tab load:(BOOL)load {
+  if (tab.web) return;
+  id state = tab.savedState;
+  [tab attachWeb:[self makeWebWithConfiguration:[self configurationFor:tab]]];
+  if (!load) return;
+  if (tab.showsStartPage) {
+    [self loadStartPage:tab];
+  } else if (state) {
+    tab.web.interactionState = state;
+  } else if (tab.url) {
+    [tab.web loadRequest:[NSURLRequest requestWithURL:tab.url]];
+  } else {
+    [self loadStartPage:tab];
+  }
+}
+
+- (void)mount:(PTab *)tab animatedFrom:(PTab *)old {
+  [self wake:tab load:YES];
+  WKWebView *incoming = tab.web;
+  incoming.frame = _webCard.bounds;
+  BOOL fade = old.web != nil && old.web != incoming;
+  incoming.alphaValue = fade ? 0 : 1;
+  [_webCard addSubview:incoming];
+  if (!fade) {
+    [self pruneWebViews];
+    return;
+  }
+  Animate(0.22, ^{ incoming.animator.alphaValue = 1; }, ^{ [self pruneWebViews]; });
+}
+
+- (void)pruneWebViews {
+  for (NSView *view in [_webCard.subviews copy]) {
+    if (view != _selected.web) [view removeFromSuperview];
+  }
+  _selected.web.alphaValue = 1;
+}
+
+- (void)sweepInactiveTabs {
+  NSInteger minutes = [(Setting(@"discard.minutes") ?: @"10") integerValue];
+  if (minutes <= 0) return;
+  NSDate *limit = [NSDate dateWithTimeIntervalSinceNow:-minutes * 60.0];
+  for (PTab *tab in [_tabs copy]) {
+    if (tab == _selected || !tab.web || tab.loading) continue;
+    if ([tab.lastActive compare:limit] == NSOrderedDescending) continue;
+    if (tab.web.cameraCaptureState != WKMediaCaptureStateNone ||
+        tab.web.microphoneCaptureState != WKMediaCaptureStateNone) {
+      continue;
+    }
+    __weak PBrowser *weakSelf = self;
+    [tab.web requestMediaPlaybackStateWithCompletionHandler:^(WKMediaPlaybackState state) {
+      if (state == WKMediaPlaybackStatePlaying || tab == weakSelf.selected) return;
+      [tab discard];
+    }];
+  }
+}
+
+- (PTab *)tabForWebView:(WKWebView *)web {
+  for (PTab *tab in _tabs) {
+    if (tab.web == web) return tab;
+  }
+  return nil;
+}
+
+#pragma mark - Onglets
+
+- (PTab *)openTab:(NSURL *)url select:(BOOL)select {
+  return [self openTab:url private:NO select:select];
+}
+
+- (PTab *)openTab:(NSURL *)url private:(BOOL)priv select:(BOOL)select {
+  PTab *tab = [[PTab alloc] initWithURL:url title:nil];
+  tab.isPrivate = priv;
+  tab.delegate = self;
+  [_tabs addObject:tab];
+  [_layout tabsChanged:YES];
+  [self relayoutAnimated:YES];
+  if (select) [self selectTab:tab];
+  [self scheduleSave];
+  return tab;
+}
+
+- (void)selectTab:(PTab *)tab {
+  if (!tab || ![_tabs containsObject:tab]) return;
+  if (tab == _selected) {
+    [self focusPage];
+    return;
+  }
+  [self closeFind];
+  PTab *old = _selected;
+  old.lastActive = NSDate.date;
+  tab.lastActive = NSDate.date;
+  _selected = tab;
+  if (!tab.isPrivate) _lastPublic = tab;
+  [self mount:tab animatedFrom:old];
+  [_layout selectionChanged];
+  _window.title = tab.displayTitle;
+  [self scheduleSave];
+  [self focusPage];
+}
+
+- (void)closeTab:(PTab *)tab {
+  NSUInteger index = [_tabs indexOfObject:tab];
+  if (index == NSNotFound) return;
+  if (tab.url && !tab.showsStartPage && !tab.isPrivate) {  // un onglet privé ne se rouvre pas
+    [_closed addObject:tab.url];
+    if (_closed.count > 20) [_closed removeObjectAtIndex:0];
+  }
+  BOOL wasSelected = (tab == _selected);
+  [_tabs removeObjectAtIndex:index];
+  [tab discard];
+  if (tab == _lastPublic) _lastPublic = nil;
+  if (tab.isPrivate) {
+    BOOL any = NO;
+    for (PTab *other in _tabs) any = any || other.isPrivate;
+    if (!any) _privateConfig = nil;  // plus d'onglet privé : cookies et caches disparaissent
+  }
+  if (_tabs.count == 0) {  // dernier onglet : on ferme la fenêtre, la session repart à neuf
+    [self saveSession];
+    [_window close];
+    return;
+  }
+  [_layout tabsChanged:YES];
+  if (wasSelected) {
+    _selected = nil;
+    [self selectTab:_tabs[MIN(index, _tabs.count - 1)]];
+  }
+  [self relayoutAnimated:YES];
+  [self scheduleSave];
+}
+
+- (void)openURLs:(NSArray<NSURL *> *)urls {
+  for (NSURL *url in urls) {
+    if (IsWebScheme(url.scheme.lowercaseString)) [self openTab:url select:YES];
+  }
+  [_window makeKeyAndOrderFront:nil];
+}
+
+- (void)newTab:(id)sender {
+  [self openTab:nil select:YES];
+}
+
+- (void)newPrivateTab:(id)sender {
+  [self openTab:nil private:YES select:YES];
+}
+
+- (void)closeCurrentTab:(id)sender {
+  if (_overlay.superview) return;
+  if (_selected) [self closeTab:_selected];
+}
+
+- (void)reopenClosedTab:(id)sender {
+  NSURL *url = _closed.lastObject;
+  if (!url) return;
+  [_closed removeLastObject];
+  [self openTab:url select:YES];
+}
+
+- (void)stepTab:(NSInteger)delta {
+  if (_tabs.count < 2) return;
+  NSInteger index = (NSInteger)[_tabs indexOfObject:_selected];
+  NSInteger count = (NSInteger)_tabs.count;
+  [self selectTab:_tabs[(NSUInteger)((index + delta + count) % count)]];
+}
+
+- (void)nextTab:(id)sender { [self stepTab:1]; }
+- (void)previousTab:(id)sender { [self stepTab:-1]; }
+
+- (void)selectTabByNumber:(NSMenuItem *)sender {
+  NSInteger number = sender.tag;
+  if (number < 1 || _tabs.count == 0) return;
+  NSUInteger index = number == 9 ? _tabs.count - 1 : MIN((NSUInteger)number - 1, _tabs.count - 1);
+  [self selectTab:_tabs[index]];
+}
+
+#pragma mark - PTabListHost
+
+- (NSArray<PTab *> *)tabsForList { return _tabs; }
+- (PTab *)selectedTabForList { return _selected; }
+- (void)tabList:(id)list selectTab:(PTab *)tab { [self selectTab:tab]; }
+- (void)tabList:(id)list closeTab:(PTab *)tab { [self closeTab:tab]; }
+
+- (void)tabList:(id)list moveTab:(PTab *)tab toIndex:(NSUInteger)index {
+  NSUInteger from = [_tabs indexOfObject:tab];
+  if (from == NSNotFound || index >= _tabs.count || from == index) return;
+  [_tabs removeObjectAtIndex:from];
+  [_tabs insertObject:tab atIndex:index];
+  [_layout tabsChanged:YES];
+  [self scheduleSave];
+}
+
+- (void)tabList:(id)list closeOthers:(PTab *)keep {
+  for (PTab *tab in [_tabs copy]) {
+    if (tab != keep) [self closeTab:tab];
+  }
+  [self selectTab:keep];
+}
+
+#pragma mark - PTabDelegate
+
+- (void)tabDidChange:(PTab *)tab {
+  [_layout tabUpdated:tab];
+  if (tab == _selected) _window.title = tab.displayTitle;
+  [self scheduleSave];
+}
+
+#pragma mark - Navigation
+
+- (void)navigateInput:(NSString *)text {
+  NSURL *url = Resolve(text);
+  if (!url || !_selected) {
+    NSBeep();
+    return;
+  }
+  [self wake:_selected load:NO];
+  _selected.failedURL = nil;
+  [_selected.web loadRequest:[NSURLRequest requestWithURL:url]];
+  [self mount:_selected animatedFrom:nil];
+  [self focusPage];
+}
+
+- (void)focusPage {
+  PTab *tab = _selected;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (tab.web && tab == self->_selected) [self->_window makeFirstResponder:tab.web];
+  });
+}
+
+- (void)goBack:(id)sender { [_selected.web goBack]; }
+- (void)goForward:(id)sender { [_selected.web goForward]; }
+
+- (void)reloadPage:(id)sender {
+  PTab *tab = _selected;
+  if (!tab) return;
+  if (tab.failedURL && [tab.web.URL isEqual:tab.failedURL]) {
+    NSURL *url = tab.failedURL;
+    tab.failedURL = nil;
+    [tab.web loadRequest:[NSURLRequest requestWithURL:url]];
+  } else if (tab.showsStartPage) {
+    [self loadStartPage:tab];
+  } else {
+    [tab.web reload];
+  }
+}
+
+- (void)reloadOrStop:(id)sender {
+  if (_selected.loading) {
+    [_selected.web stopLoading];
+  } else {
+    [self reloadPage:sender];
+  }
+}
+
+- (void)focusAddress:(id)sender { [_layout focusAddress]; }
+
+#pragma mark - Mises à jour
+
+// Résultat d'une vérification. `silent` : ne rien dire sauf s'il y a du nouveau.
+- (void)finishUpdateCheck:(NSString *)json silent:(BOOL)silent {
+  NSString *verdict = json ? Own(petrel_update_check(json.UTF8String)) : nil;
+  NSArray<NSString *> *parts = [verdict componentsSeparatedByString:@"\t"];
+  NSString *version = Own(petrel_version());
+  if (!verdict) {
+    if (!silent) [self toast:@"Vérification impossible : pas de réponse de GitHub" symbol:@"wifi.slash" top:NO action:nil];
+    return;
+  }
+  SetSetting(@"update.checked", [NSString stringWithFormat:@"%ld", (long)NSDate.date.timeIntervalSince1970]);
+  if ([parts[0] isEqualToString:@"available"] && parts.count == 3) {
+    SetSetting(@"update.available", [NSString stringWithFormat:@"%@\t%@", parts[1], parts[2]]);
+    NSURL *page = [NSURL URLWithString:parts[2]];
+    [self toast:[NSString stringWithFormat:@"Petrel %@ est disponible (tu as la %@)", parts[1], version]
+         symbol:@"arrow.down.app"
+            top:NO
+         action:^{ if (page) [self openTab:page select:YES]; }];
+  } else if ([parts[0] isEqualToString:@"current"]) {
+    SetSetting(@"update.available", @"");
+    if (!silent) {
+      [self toast:[NSString stringWithFormat:@"Petrel est à jour (version %@)", version] symbol:@"checkmark.circle" top:NO action:nil];
+    }
+  } else if (!silent) {
+    [self toast:@"Réponse de GitHub illisible" symbol:@"exclamationmark.triangle" top:NO action:nil];
+  }
+}
+
+// Menu « Rechercher des mises à jour… » : s'il y en a une déjà connue, ouvre sa page.
+- (void)checkForUpdates:(id)sender {
+  NSArray<NSString *> *known = [(Setting(@"update.available") ?: @"") componentsSeparatedByString:@"\t"];
+  if (known.count == 2 && known[1].length) {
+    NSURL *page = [NSURL URLWithString:known[1]];
+    if (page) {
+      [self openTab:page select:YES];
+      return;
+    }
+  }
+  [self toast:@"Recherche de mises à jour…" symbol:@"arrow.triangle.2.circlepath" top:NO action:nil];
+  __weak PBrowser *weakSelf = self;
+  PFetchLatestRelease(^(NSString *json) { [weakSelf finishUpdateCheck:json silent:NO]; });
+}
+
+// Au démarrage : au plus une fois par jour, et seulement si le réglage est actif.
+- (void)autoCheckForUpdates {
+  BOOL on = ![Setting(@"update.auto") isEqualToString:@"0"];
+  NSString *last = Setting(@"update.checked");
+  if (!petrel_update_due(last.length ? last.longLongValue : -1, on ? 1 : 0)) return;
+  __weak PBrowser *weakSelf = self;
+  PFetchLatestRelease(^(NSString *json) { [weakSelf finishUpdateCheck:json silent:YES]; });
+}
+
+#pragma mark - Historique
+
+// L'historique s'ouvre dans un onglet à lui (un onglet vide est réutilisé).
+- (void)showHistory:(id)sender {
+  PTab *tab = _selected;
+  BOOL reusable = tab && tab.showsStartPage && !tab.url && !tab.isPrivate && !tab.internalPage;
+  if (!reusable) tab = [self openTab:nil private:NO select:NO];
+  tab.internalPage = @"history";
+  tab.internalQuery = @"";
+  if (tab.web) {
+    [self loadHistoryPage:tab query:@""];
+  }
+  [self selectTab:tab];
+  [_layout tabUpdated:tab];
+}
+
+- (void)loadHistoryPage:(PTab *)tab query:(NSString *)query {
+  tab.showsStartPage = YES;
+  tab.internalPage = @"history";
+  tab.internalQuery = query;
+  tab.failedURL = nil;
+  [tab.web loadHTMLString:[_theme historyHTMLQuery:query] baseURL:nil];
+}
+
+// Liens `petrel://history…` de la page d'historique : recherche, retrait d'une page ou d'un site.
+// Seule la page d'historique elle-même (document local, pas une page web) a ce droit.
+- (void)handleHistoryURL:(NSURL *)url from:(WKFrameInfo *)source in:(WKWebView *)web {
+  PTab *tab = [self tabForWebView:web];
+  NSURL *origin = source.request.URL;
+  // Notre page est un document chargé depuis du texte (about:blank), jamais une page http(s) ni un fichier.
+  BOOL local = source.isMainFrame && (!origin || [origin.scheme.lowercaseString isEqualToString:@"about"]);
+  if (!tab || !local || ![tab.internalPage isEqualToString:@"history"]) return;
+
+  NSString *action = url.path.length > 1 ? [url.path substringFromIndex:1] : @"";
+  NSString *query = tab.internalQuery ?: @"";
+  for (NSURLQueryItem *item in [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO].queryItems) {
+    NSString *value = item.value ?: @"";
+    if ([item.name isEqualToString:@"q"] && action.length == 0) {
+      query = [value stringByReplacingOccurrencesOfString:@"+" withString:@" "];
+    } else if ([item.name isEqualToString:@"u"] && [action isEqualToString:@"delete"]) {
+      petrel_history_remove(value.UTF8String);
+    } else if ([item.name isEqualToString:@"h"] && [action isEqualToString:@"site"]) {
+      petrel_history_remove_host(value.UTF8String);
+    }
+  }
+  if ([action isEqualToString:@"clear"]) [self clearHistory:nil];
+  [self loadHistoryPage:tab query:query];
+}
+
+#pragma mark - Favoris
+
+- (void)toggleFavorite:(id)sender {
+  PTab *tab = _selected;
+  NSString *url = tab.url.absoluteString;
+  if (!tab || tab.showsStartPage || !url.length) return;
+  if (tab.isPrivate) {  // un favori s'écrit sur le disque : pas en navigation privée
+    [self toast:@"Pas de favoris en navigation privée" symbol:@"eye.slash" top:NO action:nil];
+    return;
+  }
+  int result = petrel_bookmark_toggle(url.UTF8String, tab.displayTitle.UTF8String);
+  if (result == 1) {
+    [self toast:@"Ajouté aux favoris" symbol:@"star.fill" top:NO action:nil];
+  } else if (result == 0) {
+    [self toast:@"Retiré des favoris" symbol:@"star" top:NO action:nil];
+  } else {
+    [self toast:@"Impossible d’ajouter cette page" symbol:@"exclamationmark.triangle" top:NO action:nil];
+  }
+  [self favoritesDidChange];
+}
+
+- (void)openFavorite:(NSString *)url newTab:(BOOL)newTab {
+  NSURL *target = [NSURL URLWithString:url];
+  if (!target) return;
+  if (newTab || !_selected) {
+    [self openTab:target select:YES];
+  } else {
+    [self navigateInput:url];
+  }
+}
+
+- (void)removeFavorite:(NSString *)url {
+  petrel_bookmark_remove(url.UTF8String);
+  [self favoritesDidChange];
+}
+
+- (void)favoritesIconsChanged {
+  [_layout favoritesChanged];
+}
+
+- (void)favoritesDidChange {
+  [_layout favoritesChanged];
+  [self relayoutAnimated:YES];
+  if (_selected) [_layout tabUpdated:_selected];  // l'étoile de la barre d'adresse
+}
+
+#pragma mark - Recherche dans la page
+
+- (void)findInPage:(id)sender {
+  if (!_selected || _selected.showsStartPage) {
+    NSBeep();
+    return;
+  }
+  [_find applyTheme:_theme];
+  [_find presentInView:_root];
+  [self relayoutAnimated:NO];
+}
+
+- (void)findNext:(id)sender { [self stepFind:NO]; }
+- (void)findPrevious:(id)sender { [self stepFind:YES]; }
+
+- (void)stepFind:(BOOL)backwards {
+  if (!_find.showing) {
+    [self findInPage:nil];
+    return;
+  }
+  [self searchPage:_find.query backwards:backwards fresh:NO];
+}
+
+- (void)searchPage:(NSString *)query backwards:(BOOL)backwards fresh:(BOOL)fresh {
+  WKWebView *web = _selected.web;
+  if (!web) return;
+  if (query.length == 0) {
+    [_find setNotFound:NO];
+    [web evaluateJavaScript:@"getSelection().removeAllRanges()" completionHandler:nil];
+    return;
+  }
+  WKFindConfiguration *configuration = [[WKFindConfiguration alloc] init];
+  configuration.backwards = backwards;
+  configuration.caseSensitive = NO;
+  configuration.wraps = YES;
+  __weak PFindBar *bar = _find;
+  [web findString:query withConfiguration:configuration completionHandler:^(WKFindResult *result) {
+    [bar setNotFound:!result.matchFound];
+  }];
+}
+
+- (void)closeFind {
+  if (!_find.showing) return;
+  [_find dismiss];
+  [_selected.web evaluateJavaScript:@"getSelection().removeAllRanges()" completionHandler:nil];
+  [self focusPage];
+}
+- (void)zoomIn:(id)sender { _selected.web.pageZoom = MIN(_selected.web.pageZoom + 0.1, 5.0); }
+- (void)zoomOut:(id)sender { _selected.web.pageZoom = MAX(_selected.web.pageZoom - 0.1, 0.3); }
+- (void)zoomReset:(id)sender { _selected.web.pageZoom = 1.0; }
+
+#pragma mark - Apparence
+
+- (void)relayoutAnimated:(BOOL)animated {
+  if (!_layout) return;
+  NSRect bounds = _root.bounds;
+  Animate(animated ? 0.42 : 0, ^{
+    self->_background.frame = bounds;
+    self->_chromeHost.frame = bounds;
+    NSRect web = [self->_layout layoutInBounds:bounds];
+    self->_webCard.frame = web;
+    self->_webCard.layer.cornerRadius = self->_layout.webRadius;
+    self->_webCard.layer.borderWidth = self->_layout.webRadius > 0 ? 1 : 0;
+    [self->_webCard layoutSubtreeIfNeeded];
+    NSSize size = PFindBar.preferredSize;
+    self->_find.frame = NSMakeRect(NSMaxX(web) - size.width - 16, NSMinY(web) + 12, size.width, size.height);
+    CGFloat panelWidth = PDownloadsPanel.width;
+    CGFloat panelTop = NSMinY(web) + 12 + (self->_find.showing ? size.height + 8 : 0);
+    self->_downloadsPanel.frame =
+        NSMakeRect(NSMaxX(web) - panelWidth - 16, panelTop, panelWidth, self->_downloadsPanel.preferredHeight);
+  });
+}
+
+- (void)applyThemeEverywhere {
+  _window.appearance = _theme.appearance;
+  [_background setTop:_theme.bgTop bottom:_theme.bgBottom];
+  _webCard.layer.borderColor = _theme.line.CGColor;
+  [_layout applyTheme:_theme];
+  [_toast applyTheme:_theme];
+  [_find applyTheme:_theme];
+  [_downloadsPanel applyTheme:_theme];
+  [_palette applyTheme:_theme];
+  [_overlay themeChanged];
+  _root.layer.backgroundColor = _theme.bgBottom.CGColor;
+}
+
+- (NSImageView *)snapshotOfView:(NSView *)view {
+  NSBitmapImageRep *rep = [view bitmapImageRepForCachingDisplayInRect:view.bounds];
+  [view cacheDisplayInRect:view.bounds toBitmapImageRep:rep];
+  NSImage *image = [[NSImage alloc] initWithSize:view.bounds.size];
+  [image addRepresentation:rep];
+  NSImageView *overlay = [NSImageView imageViewWithImage:image];
+  overlay.frame = view.frame;
+  return overlay;
+}
+
+- (void)setTheme:(PTheme *)theme animated:(BOOL)animated {
+  if (!theme || theme == _theme) return;
+  NSImageView *old = animated ? [self snapshotOfView:_chromeHost] : nil;
+  if (old) [_root addSubview:old positioned:NSWindowAbove relativeTo:_chromeHost];
+
+  _theme = theme;
+  SetSetting(@"theme", theme.identifier);
+  [self applyThemeEverywhere];
+  for (PTab *tab in _tabs) {
+    if (tab.web && tab.showsStartPage) [self loadStartPage:tab];
+  }
+  if (old) Animate(0.5, ^{ old.animator.alphaValue = 0; }, ^{ [old removeFromSuperview]; });
+}
+
+- (void)setLayoutIdentifier:(NSString *)identifier animated:(BOOL)animated {
+  BOOL known = NO;
+  for (NSDictionary *entry in PLayout.catalog) known |= [entry[@"id"] isEqualToString:identifier];
+  if (!known || ([identifier isEqualToString:_layoutIdentifier] && _layout)) return;
+
+  PLayout *old = _layout;
+  NSView *oldContainer = old.container;
+  _layoutIdentifier = [identifier copy];
+  SetSetting(@"layout", identifier);
+  _layout = [PLayout layoutWithIdentifier:identifier browser:self];
+  [_layout installIn:_chromeHost];
+  NSView *container = _layout.container;
+  if (animated && old) {
+    container.alphaValue = 0;
+    [self relayoutAnimated:YES];
+    Animate(0.42, ^{
+      container.alphaValue = 1;
+      oldContainer.alphaValue = 0;
+    }, ^{ [old uninstall]; });
+  } else {
+    [old uninstall];
+    [self relayoutAnimated:NO];
+  }
+  [_overlay layoutChanged];
+}
+
+// Un réglage d'apparence a changé : on relit les coefficients et on reconstruit le châssis en fondu.
+- (void)setStyle:(NSString *)kind choice:(NSString *)choice {
+  if (kind.length) SetSetting([@"ui." stringByAppendingString:kind], choice);
+  ReloadStyle();
+  PLayout *old = _layout;
+  NSView *oldContainer = old.container;
+  _layout = [PLayout layoutWithIdentifier:_layoutIdentifier browser:self];
+  [_layout installIn:_chromeHost];
+  NSView *container = _layout.container;
+  container.alphaValue = 0;
+  [self relayoutAnimated:YES];
+  Animate(0.3, ^{
+    container.alphaValue = 1;
+    oldContainer.alphaValue = 0;
+  }, ^{ [old uninstall]; });
+  for (PTab *tab in _tabs) {
+    if (tab.web && tab.showsStartPage) [self loadStartPage:tab];
+  }
+  [_overlay styleChanged];
+}
+
+- (void)chooseLayout:(NSMenuItem *)sender {
+  [self setLayoutIdentifier:sender.representedObject animated:YES];
+}
+
+- (void)chooseTheme:(NSMenuItem *)sender {
+  [self setTheme:[PTheme themeWithIdentifier:sender.representedObject] animated:YES];
+}
+
+- (void)toggleSidebar:(id)sender { [_layout toggleSidebar]; }
+
+- (void)toast:(NSString *)text symbol:(NSString *)symbol top:(BOOL)top action:(void (^)(void))action {
+  [_toast applyTheme:_theme];
+  [_toast presentText:text symbol:symbol inView:_root top:top action:action];
+}
+
+#pragma mark - Palette, réglages, tutoriel
+
+- (void)showPalette:(id)sender {
+  if (_palette.presented) {
+    [_palette dismiss];
+    return;
+  }
+  [_overlay dismissAnimated:NO];
+  [_palette presentInView:_root];
+}
+
+- (void)presentOverlay:(POverlayMode)mode {
+  [_palette dismiss];
+  [_overlay dismissAnimated:NO];
+  _overlay = [[POverlay alloc] initWithBrowser:self mode:mode];
+  [_overlay presentInView:_root];
+}
+
+- (void)showSettings:(id)sender { [self presentOverlay:POverlayModeSettings]; }
+- (void)showTutorial:(id)sender { [self presentOverlay:POverlayModeOnboarding]; }
+
+- (void)clearHistory:(id)sender {
+  NSAlert *alert = [[NSAlert alloc] init];
+  alert.messageText = @"Effacer l’historique ?";
+  alert.informativeText = @"Toutes les pages visitées seront oubliées. Les onglets ouverts restent en place.";
+  [alert addButtonWithTitle:@"Effacer"];
+  [alert addButtonWithTitle:@"Annuler"];
+  if ([alert runModal] != NSAlertFirstButtonReturn) return;
+  petrel_history_clear();
+  [self toast:@"Historique effacé" symbol:@"trash" top:NO action:nil];
+}
+
+- (void)makeDefaultBrowser:(id)sender {
+  NSURL *app = NSBundle.mainBundle.bundleURL;
+  __weak PBrowser *weakSelf = self;
+  for (NSString *scheme in @[ @"http", @"https" ]) {
+    [NSWorkspace.sharedWorkspace setDefaultApplicationAtURL:app
+                                       toOpenURLsWithScheme:scheme
+                                          completionHandler:^(NSError *error) {
+      if (![scheme isEqualToString:@"https"]) return;
+      dispatch_async(dispatch_get_main_queue(), ^{
+        if (error) {
+          [weakSelf toast:@"Impossible de définir le navigateur par défaut" symbol:@"exclamationmark.triangle" top:NO action:nil];
+        } else {
+          [weakSelf toast:@"Petrel est ton navigateur par défaut" symbol:@"checkmark.circle" top:NO action:nil];
+        }
+      });
+    }];
+  }
+}
+
+#pragma mark - Menus
+
+- (BOOL)validateMenuItem:(NSMenuItem *)item {
+  SEL action = item.action;
+  if (action == @selector(goBack:)) return _selected.canGoBack;
+  if (action == @selector(goForward:)) return _selected.canGoForward;
+  if (action == @selector(reopenClosedTab:)) return _closed.count > 0;
+  if (action == @selector(checkForUpdates:)) {
+    NSArray<NSString *> *known = [(Setting(@"update.available") ?: @"") componentsSeparatedByString:@"\t"];
+    item.title = known.count == 2 ? [NSString stringWithFormat:@"Mise à jour disponible : %@…", known[0]]
+                                  : @"Rechercher des mises à jour…";
+    return YES;
+  }
+  if (action == @selector(toggleSidebar:)) return [_layoutIdentifier isEqualToString:@"sidebar"];
+  if (action == @selector(chooseLayout:)) {
+    item.state = [item.representedObject isEqual:_layoutIdentifier] ? NSControlStateValueOn : NSControlStateValueOff;
+  } else if (action == @selector(chooseTheme:)) {
+    item.state = [item.representedObject isEqual:_theme.identifier] ? NSControlStateValueOn : NSControlStateValueOff;
+  }
+  return YES;
+}
+
+#pragma mark - WKNavigationDelegate
+
+- (void)webView:(WKWebView *)web
+    decidePolicyForNavigationAction:(WKNavigationAction *)action
+                    decisionHandler:(void (^)(WKNavigationActionPolicy))handler {
+  NSURL *url = action.request.URL;
+  NSString *scheme = url.scheme.lowercaseString;
+  if ([scheme isEqualToString:@"petrel"]) {  // formulaire de l'accueil, page d'historique
+    handler(WKNavigationActionPolicyCancel);
+    if ([url.host isEqualToString:@"history"]) {
+      [self handleHistoryURL:url from:action.sourceFrame in:web];
+    } else {
+      [self handleStartForm:url in:web];
+    }
+    return;
+  }
+  if (action.shouldPerformDownload) {
+    handler(WKNavigationActionPolicyDownload);
+    return;
+  }
+  if (!url || IsWebScheme(scheme)) {
+    handler(WKNavigationActionPolicyAllow);
+    return;
+  }
+  // mailto:, tel:, applications tierces… : seulement sur clic de l'utilisateur.
+  if (action.navigationType == WKNavigationTypeLinkActivated) [NSWorkspace.sharedWorkspace openURL:url];
+  handler(WKNavigationActionPolicyCancel);
+}
+
+- (void)handleStartForm:(NSURL *)url in:(WKWebView *)web {
+  NSString *query = [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO].percentEncodedQuery;
+  for (NSString *pair in [query componentsSeparatedByString:@"&"]) {
+    if (![pair hasPrefix:@"q="]) continue;
+    NSString *value = [[[pair substringFromIndex:2] stringByReplacingOccurrencesOfString:@"+" withString:@" "]
+        stringByRemovingPercentEncoding];
+    NSURL *target = value.length ? Resolve(value) : nil;
+    if (IsHTTP(target)) [web loadRequest:[NSURLRequest requestWithURL:target]];  // jamais file: depuis une page
+    return;
+  }
+}
+
+- (void)webView:(WKWebView *)web
+    decidePolicyForNavigationResponse:(WKNavigationResponse *)response
+                      decisionHandler:(void (^)(WKNavigationResponsePolicy))handler {
+  handler(response.canShowMIMEType ? WKNavigationResponsePolicyAllow : WKNavigationResponsePolicyDownload);
+}
+
+// Le processus de la page s'est arrêté : on recharge une fois, pas en boucle.
+- (void)webViewWebContentProcessDidTerminate:(WKWebView *)web {
+  PTab *tab = [self tabForWebView:web];
+  if (!tab) return;
+  NSDate *last = tab.lastProcessCrash;
+  tab.lastProcessCrash = NSDate.date;
+  if (last && -last.timeIntervalSinceNow < 15) {
+    [self toast:@"La page s’est arrêtée de nouveau" symbol:@"exclamationmark.triangle" top:NO action:nil];
+    return;
+  }
+  [self toast:@"La page s’est arrêtée : rechargement" symbol:@"arrow.clockwise" top:NO action:nil];
+  if (tab.showsStartPage) {
+    [self loadStartPage:tab];
+  } else {
+    [web reload];
+  }
+}
+
+- (void)webView:(WKWebView *)web didCommitNavigation:(WKNavigation *)navigation {
+  PTab *tab = [self tabForWebView:web];
+  if (tab.failedURL && ![web.URL isEqual:tab.failedURL]) tab.failedURL = nil;
+}
+
+- (void)webView:(WKWebView *)web didFinishNavigation:(WKNavigation *)navigation {
+  PTab *tab = [self tabForWebView:web];
+  if (!tab || tab.failedURL) return;  // la page d'erreur n'est pas une page visitée
+  if (tab.isPrivate) return;  // ni historique ni icône pour un onglet privé
+  NSString *url = web.URL.absoluteString;
+  if (url.length) HistoryVisit(url, web.title ?: @"");
+  __weak PBrowser *weakSelf = self;
+  [PFavicons fetchForWebView:web done:^{
+    PBrowser *strongSelf = weakSelf;
+    [strongSelf tabDidChange:tab];
+    [strongSelf favoritesIconsChanged];
+  }];
+}
+
+- (void)webView:(WKWebView *)web didFailProvisionalNavigation:(WKNavigation *)navigation withError:(NSError *)error {
+  [self showError:error in:web];
+}
+
+- (void)webView:(WKWebView *)web didFailNavigation:(WKNavigation *)navigation withError:(NSError *)error {
+  [self showError:error in:web];
+}
+
+- (void)showError:(NSError *)error in:(WKWebView *)web {
+  BOOL cancelled = [error.domain isEqualToString:NSURLErrorDomain] && error.code == NSURLErrorCancelled;
+  // WebKitErrorFrameLoadInterruptedByPolicyChange : remplacé par une autre navigation.
+  BOOL interrupted = [error.domain isEqualToString:@"WebKitErrorDomain"] && error.code == 102;
+  PTab *tab = [self tabForWebView:web];
+  if (cancelled || interrupted || !tab) return;
+
+  NSString *failing = error.userInfo[NSURLErrorFailingURLStringErrorKey];
+  NSURL *url = failing ? [NSURL URLWithString:failing] : nil;
+  BOOL retryable = IsHTTP(url);
+  NSString *retry = retryable ? [NSString stringWithFormat:@"<p><a href=\"%@\">Réessayer</a></p>", HTMLEscape(failing)] : @"";
+
+  NSString *html = kErrorPage;
+  NSDictionary<NSString *, NSString *> *values = @{
+    @"{{SCHEME}}" : _theme.dark ? @"dark" : @"light",
+    @"{{BG}}" : Hex(_theme.bgTop),
+    @"{{FG}}" : Hex(_theme.text),
+    @"{{DIM}}" : Hex(_theme.dim),
+    @"{{ACCENT}}" : Hex(_theme.accent),
+    @"{{URL}}" : HTMLEscape(failing ?: @""),
+    @"{{MESSAGE}}" : HTMLEscape(error.localizedDescription),
+    @"{{RETRY}}" : retry,
+  };
+  for (NSString *key in values) html = [html stringByReplacingOccurrencesOfString:key withString:values[key]];
+
+  tab.failedURL = retryable ? url : nil;
+  [web loadHTMLString:html baseURL:tab.failedURL];
+}
+
+- (void)webView:(WKWebView *)web
+    didReceiveAuthenticationChallenge:(NSURLAuthenticationChallenge *)challenge
+                    completionHandler:(void (^)(NSURLSessionAuthChallengeDisposition, NSURLCredential *))handler {
+  NSString *method = challenge.protectionSpace.authenticationMethod;
+  BOOL password = [method isEqualToString:NSURLAuthenticationMethodHTTPBasic] ||
+                  [method isEqualToString:NSURLAuthenticationMethodHTTPDigest] ||
+                  [method isEqualToString:NSURLAuthenticationMethodNTLM];
+  if (!password) {  // certificats, etc. : comportement du système (les sites douteux sont refusés)
+    handler(NSURLSessionAuthChallengePerformDefaultHandling, nil);
+    return;
+  }
+  NSAlert *alert = [[NSAlert alloc] init];
+  alert.messageText = [NSString stringWithFormat:@"Connexion à %@", challenge.protectionSpace.host];
+  alert.informativeText = challenge.protectionSpace.realm.length ? challenge.protectionSpace.realm : @"Identifiants requis";
+  NSTextField *user = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 30, 260, 24)];
+  user.placeholderString = @"Identifiant";
+  NSSecureTextField *secret = [[NSSecureTextField alloc] initWithFrame:NSMakeRect(0, 0, 260, 24)];
+  secret.placeholderString = @"Mot de passe";
+  NSView *box = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 260, 56)];
+  [box addSubview:user];
+  [box addSubview:secret];
+  alert.accessoryView = box;
+  [alert addButtonWithTitle:@"Se connecter"];
+  [alert addButtonWithTitle:@"Annuler"];
+  if ([alert runModal] == NSAlertFirstButtonReturn) {
+    handler(NSURLSessionAuthChallengeUseCredential,
+            [NSURLCredential credentialWithUser:user.stringValue
+                                       password:secret.stringValue
+                                    persistence:NSURLCredentialPersistenceForSession]);
+  } else {
+    handler(NSURLSessionAuthChallengeCancelAuthenticationChallenge, nil);
+  }
+}
+
+#pragma mark - Téléchargements
+
+- (void)webView:(WKWebView *)web navigationAction:(WKNavigationAction *)action didBecomeDownload:(WKDownload *)download {
+  download.delegate = self;
+  [self downloadStartedIn:web download:download];
+}
+
+- (void)webView:(WKWebView *)web navigationResponse:(WKNavigationResponse *)response didBecomeDownload:(WKDownload *)download {
+  download.delegate = self;
+  [self downloadStartedIn:web download:download];
+}
+
+// Un onglet dont le premier chargement est un fichier n'a jamais montré de page : on le remet à
+// l'accueil, sinon la session restaurée relancerait le téléchargement.
+- (void)downloadStartedIn:(WKWebView *)web download:(WKDownload *)download {
+  PTab *tab = [self tabForWebView:web];
+  NSURL *source = download.originalRequest.URL;
+  if (!tab || !source || ![tab.url isEqual:source] || web.canGoBack) return;
+  tab.url = nil;
+  tab.title = nil;
+  [self loadStartPage:tab];
+  [_layout tabUpdated:tab];
+  [self scheduleSave];
+}
+
+- (void)download:(WKDownload *)download
+    decideDestinationUsingResponse:(NSURLResponse *)response
+                 suggestedFilename:(NSString *)suggestedFilename
+                 completionHandler:(void (^)(NSURL *))handler {
+  NSURL *folder = [NSFileManager.defaultManager URLsForDirectory:NSDownloadsDirectory inDomains:NSUserDomainMask].firstObject;
+  NSString *name = suggestedFilename.lastPathComponent.length ? suggestedFilename.lastPathComponent : @"téléchargement";
+  NSString *stem = name.stringByDeletingPathExtension, *ext = name.pathExtension;
+  NSURL *destination = [folder URLByAppendingPathComponent:name];
+  for (int n = 2; [NSFileManager.defaultManager fileExistsAtPath:destination.path]; n++) {
+    NSString *numbered = ext.length ? [NSString stringWithFormat:@"%@ %d.%@", stem, n, ext]
+                                    : [NSString stringWithFormat:@"%@ %d", stem, n];
+    destination = [folder URLByAppendingPathComponent:numbered];
+  }
+  PTab *source = download.webView ? [self tabForWebView:download.webView] : nil;
+  NSString *origin = response.URL.absoluteString ?: @"";
+  [_downloadCenter begin:download file:destination origin:origin isPrivate:source.isPrivate];
+  [self showDownloads];  // le panneau annonce le début et suit la progression
+  handler(destination);
+}
+
+- (void)downloadDidFinish:(WKDownload *)download {
+  PDownloadItem *item = [_downloadCenter finish:download];
+  if (!item) return;
+  [NSDistributedNotificationCenter.defaultCenter postNotificationName:@"com.apple.DownloadFileFinished"
+                                                               object:item.file.path];
+  if (_downloadsPanel.showing) return;
+  NSURL *file = item.file;
+  [self toast:[NSString stringWithFormat:@"Téléchargé : %@", file.lastPathComponent]
+       symbol:@"arrow.down.circle"
+          top:NO
+       action:^{ [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[ file ]]; }];
+}
+
+- (void)download:(WKDownload *)download didFailWithError:(NSError *)error resumeData:(NSData *)resumeData {
+  PDownloadItem *item = [_downloadCenter fail:download];
+  if (item && item.state == PDownloadFailed && !_downloadsPanel.showing) {
+    [self toast:@"Échec du téléchargement" symbol:@"exclamationmark.triangle" top:NO action:nil];
+  }
+}
+
+#pragma mark - Panneau des téléchargements
+
+- (void)showDownloads {
+  [_downloadsPanel applyTheme:_theme];
+  [_downloadsPanel presentInView:_root];
+  [self relayoutAnimated:NO];
+}
+
+- (void)toggleDownloads:(id)sender {
+  if (_downloadsPanel.showing) {
+    [_downloadsPanel dismiss];
+  } else {
+    [self showDownloads];
+  }
+}
+
+- (void)downloadsChanged {
+  [_downloadsPanel reload];
+  if (_downloadsPanel.showing) [self relayoutAnimated:NO];
+}
+
+#pragma mark - WKUIDelegate
+
+// Une cible _blank ou window.open ouvre un onglet. On rend la vue demandée par WebKit
+// (avec sa configuration) : les fenêtres de connexion qui parlent à leur opener fonctionnent.
+- (WKWebView *)webView:(WKWebView *)web
+    createWebViewWithConfiguration:(WKWebViewConfiguration *)configuration
+               forNavigationAction:(WKNavigationAction *)action
+                    windowFeatures:(WKWindowFeatures *)features {
+  PTab *tab = [[PTab alloc] initWithURL:nil title:nil];
+  tab.showsStartPage = NO;
+  tab.isPrivate = [self tabForWebView:web].isPrivate;
+  tab.delegate = self;
+  WKWebView *popup = [self makeWebWithConfiguration:configuration];
+  [tab attachWeb:popup];
+  NSUInteger opener = [_tabs indexOfObject:[self tabForWebView:web] ?: _selected];
+  [_tabs insertObject:tab atIndex:opener == NSNotFound ? _tabs.count : opener + 1];
+  [_layout tabsChanged:YES];
+  [self relayoutAnimated:YES];
+  [self selectTab:tab];
+  return popup;
+}
+
+- (void)webViewDidClose:(WKWebView *)web {
+  PTab *tab = [self tabForWebView:web];
+  if (tab) [self closeTab:tab];
+}
+
+- (void)webView:(WKWebView *)web
+    runJavaScriptAlertPanelWithMessage:(NSString *)message
+                      initiatedByFrame:(WKFrameInfo *)frame
+                     completionHandler:(void (^)(void))handler {
+  NSAlert *alert = [[NSAlert alloc] init];
+  alert.messageText = frame.request.URL.host ?: @"Petrel";
+  alert.informativeText = message;
+  [alert runModal];
+  handler();
+}
+
+- (void)webView:(WKWebView *)web
+    runJavaScriptConfirmPanelWithMessage:(NSString *)message
+                        initiatedByFrame:(WKFrameInfo *)frame
+                       completionHandler:(void (^)(BOOL))handler {
+  NSAlert *alert = [[NSAlert alloc] init];
+  alert.messageText = frame.request.URL.host ?: @"Petrel";
+  alert.informativeText = message;
+  [alert addButtonWithTitle:@"OK"];
+  [alert addButtonWithTitle:@"Annuler"];
+  handler([alert runModal] == NSAlertFirstButtonReturn);
+}
+
+- (void)webView:(WKWebView *)web
+    runJavaScriptTextInputPanelWithPrompt:(NSString *)prompt
+                              defaultText:(NSString *)defaultText
+                         initiatedByFrame:(WKFrameInfo *)frame
+                        completionHandler:(void (^)(NSString *))handler {
+  NSAlert *alert = [[NSAlert alloc] init];
+  alert.messageText = frame.request.URL.host ?: @"Petrel";
+  alert.informativeText = prompt;
+  NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 260, 24)];
+  field.stringValue = defaultText ?: @"";
+  alert.accessoryView = field;
+  [alert addButtonWithTitle:@"OK"];
+  [alert addButtonWithTitle:@"Annuler"];
+  handler([alert runModal] == NSAlertFirstButtonReturn ? field.stringValue : nil);
+}
+
+- (void)webView:(WKWebView *)web
+    runOpenPanelWithParameters:(WKOpenPanelParameters *)parameters
+              initiatedByFrame:(WKFrameInfo *)frame
+             completionHandler:(void (^)(NSArray<NSURL *> *))handler {
+  NSOpenPanel *panel = [NSOpenPanel openPanel];
+  panel.allowsMultipleSelection = parameters.allowsMultipleSelection;
+  panel.canChooseDirectories = parameters.allowsDirectories;
+  [panel beginSheetModalForWindow:_window completionHandler:^(NSModalResponse result) {
+    handler(result == NSModalResponseOK ? panel.URLs : nil);
+  }];
+}
+
+#pragma mark - Automatisation (builds de débogage)
+
+#ifdef PETREL_DEBUG
+// PETREL_SCRIPT="2=layout:zen;4=theme:minuit;6=palette:rust" : commandes datées (secondes).
+static void CollectViews(NSView *root, NSString *className, NSMutableArray<NSView *> *out) {
+  if ([NSStringFromClass(root.class) isEqualToString:className]) [out addObject:root];
+  for (NSView *child in root.subviews) CollectViews(child, className, out);
+}
+
+// Envoie de vrais événements souris (appuyer, glisser, relâcher) aux vues, sans passer par l'écran.
+- (void)debugDrag:(NSString *)spec {
+  NSArray<NSString *> *parts = [spec componentsSeparatedByString:@":"];
+  NSArray<NSString *> *range = [parts.lastObject componentsSeparatedByString:@">"];
+  if (parts.count != 2 || range.count != 2) return;
+  NSUInteger from = (NSUInteger)range[0].integerValue, to = (NSUInteger)range[1].integerValue;
+  NSMutableArray<NSView *> *views = [NSMutableArray array];
+  if ([parts[0] isEqualToString:@"tab"]) {
+    CollectViews(_chromeHost, @"PTabItemView", views);
+    NSMutableArray<NSView *> *ordered = [NSMutableArray array];
+    for (PTab *tab in _tabs) {
+      for (NSView *view in views) {
+        if ([[view valueForKey:@"tab"] isEqual:tab]) [ordered addObject:view];
+      }
+    }
+    views = ordered;
+  } else {
+    CollectViews(_chromeHost, @"PFavoriteChip", views);
+    [views sortUsingComparator:^NSComparisonResult(NSView *a, NSView *b) {
+      if (fabs(a.frame.origin.y - b.frame.origin.y) > 1) return a.frame.origin.y < b.frame.origin.y ? NSOrderedAscending : NSOrderedDescending;
+      return a.frame.origin.x < b.frame.origin.x ? NSOrderedAscending : NSOrderedDescending;
+    }];
+  }
+  if (from >= views.count || to >= views.count) return;
+  NSView *source = views[from], *target = views[to];
+  NSPoint start = [source convertPoint:NSMakePoint(NSMidX(source.bounds), NSMidY(source.bounds)) toView:nil];
+  NSPoint end = [target convertPoint:NSMakePoint(NSMidX(target.bounds), NSMidY(target.bounds)) toView:nil];
+  NSInteger window = _window.windowNumber;
+  NSEvent * (^make)(NSEventType, NSPoint) = ^NSEvent *(NSEventType type, NSPoint p) {
+    return [NSEvent mouseEventWithType:type location:p modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime
+                          windowNumber:window context:nil eventNumber:0 clickCount:1 pressure:1];
+  };
+  [source mouseDown:make(NSEventTypeLeftMouseDown, start)];
+  for (int step = 1; step <= 6; step++) {
+    CGFloat t = step / 6.0;
+    NSPoint p = NSMakePoint(start.x + (end.x - start.x) * t + (step == 1 ? 6 : 0), start.y + (end.y - start.y) * t);
+    [source mouseDragged:make(NSEventTypeLeftMouseDragged, p)];
+  }
+  [source mouseUp:make(NSEventTypeLeftMouseUp, end)];
+}
+
+- (void)runDebugScript:(NSString *)script {
+  for (NSString *entry in [script componentsSeparatedByString:@";"]) {
+    NSRange eq = [entry rangeOfString:@"="];
+    if (eq.location == NSNotFound) continue;
+    NSTimeInterval delay = [[entry substringToIndex:eq.location] doubleValue];
+    NSString *command = [entry substringFromIndex:NSMaxRange(eq)];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+      [self runDebugCommand:command];
+    });
+  }
+}
+
+- (void)runDebugCommand:(NSString *)command {
+  NSRange colon = [command rangeOfString:@":"];
+  NSString *name = colon.location == NSNotFound ? command : [command substringToIndex:colon.location];
+  NSString *arg = colon.location == NSNotFound ? @"" : [command substringFromIndex:NSMaxRange(colon)];
+  if ([name isEqualToString:@"layout"]) {
+    [self setLayoutIdentifier:arg animated:YES];
+  } else if ([name isEqualToString:@"theme"]) {
+    [self setTheme:[PTheme themeWithIdentifier:arg] animated:YES];
+  } else if ([name isEqualToString:@"newtab"]) {
+    [self openTab:arg.length ? Resolve(arg) : nil select:YES];
+  } else if ([name isEqualToString:@"style"]) {  // style:corners=beaucoup
+    NSArray<NSString *> *pair = [arg componentsSeparatedByString:@"="];
+    if (pair.count == 2) [self setStyle:pair[0] choice:pair[1]];
+  } else if ([name isEqualToString:@"page"]) {  // page:N : page des réglages
+    [_overlay goToStep:arg.integerValue];
+  } else if ([name isEqualToString:@"privtab"]) {
+    [self openTab:arg.length ? Resolve(arg) : nil private:YES select:YES];
+  } else if ([name isEqualToString:@"bgtab"]) {
+    [self openTab:Resolve(arg) select:NO];
+  } else if ([name isEqualToString:@"select"]) {
+    NSInteger index = arg.integerValue;
+    if (index >= 0 && index < (NSInteger)_tabs.count) [self selectTab:_tabs[(NSUInteger)index]];
+  } else if ([name isEqualToString:@"close"]) {
+    [self closeCurrentTab:nil];
+  } else if ([name isEqualToString:@"palette"]) {
+    [self showPalette:nil];
+    if (arg.length) [_palette setQuery:arg];
+  } else if ([name isEqualToString:@"settings"]) {
+    [self showSettings:nil];
+  } else if ([name isEqualToString:@"tutorial"]) {
+    [self showTutorial:nil];
+  } else if ([name isEqualToString:@"step"]) {
+    [_overlay goToStep:arg.integerValue];
+  } else if ([name isEqualToString:@"sidebar"]) {
+    [self toggleSidebar:nil];
+  } else if ([name isEqualToString:@"go"]) {
+    [self navigateInput:arg];
+  } else if ([name isEqualToString:@"toast"]) {
+    [self toast:arg symbol:@"arrow.down.circle" top:NO action:nil];
+  } else if ([name isEqualToString:@"discard"]) {
+    for (PTab *tab in [_tabs copy]) {
+      if (tab != _selected) [tab discard];
+    }
+  } else if ([name isEqualToString:@"dump"]) {
+    NSMutableString *out = [NSMutableString string];
+    for (PTab *tab in _tabs) {
+      [out appendFormat:@"%@ dormant=%d title=%@ url=%@\n", tab == _selected ? @"*" : @" ", tab.dormant,
+                        tab.displayTitle, tab.url.absoluteString ?: @"(accueil)"];
+    }
+    fputs(out.UTF8String, stderr);
+  } else if ([name isEqualToString:@"type"]) {  // type:texte : saisie dans la barre d'adresse
+    [self focusAddress:nil];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+      id responder = self->_window.firstResponder;
+      if ([responder isKindOfClass:NSTextView.class]) {
+        [(NSTextView *)responder insertText:arg replacementRange:NSMakeRange(NSNotFound, 0)];
+      }
+    });
+  } else if ([name isEqualToString:@"key"]) {  // key:down | key:up | key:enter | key:esc
+    id responder = _window.firstResponder;
+    SEL sel = [arg isEqualToString:@"down"] ? @selector(moveDown:)
+              : [arg isEqualToString:@"up"] ? @selector(moveUp:)
+              : [arg isEqualToString:@"enter"] ? @selector(insertNewline:)
+                                               : @selector(cancelOperation:);
+    if ([responder isKindOfClass:NSTextView.class]) [(NSTextView *)responder doCommandBySelector:sel];
+  } else if ([name isEqualToString:@"find"]) {  // find:texte
+    [self findInPage:nil];
+    [_find setQuery:arg];
+  } else if ([name isEqualToString:@"drag"]) {  // drag:tab:0>2 ou drag:fav:0>2
+    [self debugDrag:arg];
+  } else if ([name isEqualToString:@"history"]) {
+    [self showHistory:nil];
+  } else if ([name isEqualToString:@"hist"]) {  // hist:requête (sur l'onglet courant)
+    [self loadHistoryPage:_selected query:arg];
+  } else if ([name isEqualToString:@"js"]) {  // js:code (dans la page courante)
+    [_selected.web evaluateJavaScript:arg completionHandler:nil];
+  } else if ([name isEqualToString:@"dlcancel"]) {  // dlcancel:N (N-ième de la liste)
+    NSUInteger i = (NSUInteger)arg.integerValue;
+    if (i < _downloadCenter.items.count) [_downloadCenter cancel:_downloadCenter.items[i]];
+  } else if ([name isEqualToString:@"downloads"]) {
+    [self toggleDownloads:nil];
+  } else if ([name isEqualToString:@"webcrash"]) {
+    [self webViewWebContentProcessDidTerminate:_selected.web];
+  } else if ([name isEqualToString:@"update"]) {
+    [self checkForUpdates:nil];
+  } else if ([name isEqualToString:@"fav"]) {
+    [self toggleFavorite:nil];
+  } else if ([name isEqualToString:@"quit"]) {
+    [NSApp terminate:nil];
+  } else if ([name isEqualToString:@"window"]) {
+    fprintf(stderr, "window=%ld\n", (long)_window.windowNumber);
+  }
+}
+#endif
+
+@end
