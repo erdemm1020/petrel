@@ -1,0 +1,54 @@
+name: Release
+
+# Publier : changer `version` dans Cargo.toml, valider, puis étiqueter `vX.Y.Z` et pousser l'étiquette.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Publier ${{ github.ref_name }}
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: La balise doit porter la version du Cargo.toml
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if [ "$tag" != "$version" ]; then
+            echo "La balise $GITHUB_REF_NAME ne correspond pas à Cargo.toml ($version)." >&2
+            exit 1
+          fi
+
+      - name: Rust stable
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Tests
+        run: cargo test
+
+      - name: Application
+        run: ./scripts/mac-app.sh
+
+      - name: Archive et empreinte
+        run: |
+          zip="Petrel-${GITHUB_REF_NAME}.zip"
+          ditto -c -k --keepParent target/Petrel.app "$zip"
+          shasum -a 256 "$zip" > "$zip.sha256"
+
+      - name: Publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flags=""
+          case "$GITHUB_REF_NAME" in *-*) flags="--prerelease" ;; esac
+          gh release create "$GITHUB_REF_NAME" \
+            "Petrel-${GITHUB_REF_NAME}.zip" "Petrel-${GITHUB_REF_NAME}.zip.sha256" \
+            --title "Petrel ${GITHUB_REF_NAME#v}" --generate-notes $flags
