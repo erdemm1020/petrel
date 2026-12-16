@@ -205,6 +205,12 @@ WKUserScript *PrintScript() {
   _window.delegate = self;
   [_window center];
   if (!Headless()) _window.frameAutosaveName = @"PetrelMainWindow";
+  __weak PBrowser *weakTitle = self;
+  [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown
+                                        handler:^NSEvent *(NSEvent *event) {
+    // L'événement est consommé : AppKit ne doit pas agrandir une seconde fois.
+    return event.clickCount == 2 && [weakTitle doubleClickedBar:event] ? nil : event;
+  }];
 
   _root = [[PRootView alloc] initWithFrame:NSMakeRect(0, 0, 1280, 820)];
   _root.wantsLayer = YES;
@@ -877,6 +883,35 @@ WKUserScript *PrintScript() {
        action:nil];
   [self blockerDidChange];
   [tab.web reload];
+}
+
+#pragma mark - Double-clic sur la barre
+
+// Un double-clic sur une partie vide du haut de la fenêtre fait ce qu'il fait dans les autres
+// applications : agrandir (ou réduire, selon Réglages Système > Bureau et Dock).
+- (BOOL)doubleClickedBar:(NSEvent *)event {
+  static const CGFloat kBarHeight = 90;  // onglets et barre d'adresse
+  if (event.window != _window || (_window.styleMask & NSWindowStyleMaskFullScreen)) return NO;
+  NSView *frame = _window.contentView.superview;
+  if (NSHeight(frame.bounds) - event.locationInWindow.y > S(kBarHeight)) return NO;
+  NSView *hit = [frame hitTest:event.locationInWindow];
+  // Seulement le décor : les fonds, le châssis et la barre de titre, jamais un bouton, un onglet,
+  // l'adresse, la page ou un panneau.
+  if ([hit isDescendantOf:_root] && hit != _root && ![hit isDescendantOf:_background] &&
+      ![hit isDescendantOf:_chromeHost]) {
+    return NO;
+  }
+  for (NSView *view = hit; view && view != frame; view = view.superview) {
+    if ([view isKindOfClass:NSButton.class]) return NO;
+    if (view != _root && [view isDescendantOf:_root] && !view.mouseDownCanMoveWindow) return NO;
+  }
+  NSString *choice = [NSUserDefaults.standardUserDefaults stringForKey:@"AppleActionOnDoubleClick"];
+  if ([choice isEqualToString:@"Minimize"]) {
+    [_window miniaturize:nil];
+  } else if (![choice isEqualToString:@"None"]) {
+    [_window zoom:nil];
+  }
+  return YES;
 }
 
 #pragma mark - Inspecteur
@@ -1747,6 +1782,20 @@ static void CollectViews(NSView *root, NSString *className, NSMutableArray<NSVie
     [self toggleFavorite:nil];
   } else if ([name isEqualToString:@"quit"]) {
     [NSApp terminate:nil];
+  } else if ([name isEqualToString:@"dblclick"]) {  // dblclick:x,y depuis le haut à gauche
+    NSArray<NSString *> *xy = [arg componentsSeparatedByString:@","];
+    if (xy.count != 2) return;
+    NSPoint point = NSMakePoint(xy[0].doubleValue, NSHeight(_window.frame) - xy[1].doubleValue);
+    for (NSNumber *number in @[ @(NSEventTypeLeftMouseDown), @(NSEventTypeLeftMouseUp) ]) {
+      NSEventType type = (NSEventType)number.unsignedIntegerValue;
+      [NSApp postEvent:[NSEvent mouseEventWithType:type location:point modifierFlags:0
+                                         timestamp:NSProcessInfo.processInfo.systemUptime
+                                      windowNumber:_window.windowNumber context:nil eventNumber:0
+                                        clickCount:2 pressure:1]
+               atStart:NO];
+    }
+  } else if ([name isEqualToString:@"winsize"]) {
+    fprintf(stderr, "taille=%.0fx%.0f\n", NSWidth(_window.frame), NSHeight(_window.frame));
   } else if ([name isEqualToString:@"window"]) {
     fprintf(stderr, "window=%ld\n", (long)_window.windowNumber);
   }

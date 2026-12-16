@@ -78,6 +78,8 @@ Objective-C++ (`src/native/`) :
 ## Navigation
 - **Onglet privé (⌘⇧N)** : `WKWebsiteDataStore.nonPersistentDataStore` partagé par les onglets privés,
   libéré avec le dernier. Hors session, historique, icônes, favoris, téléchargements enregistrés.
+- **Double-clic sur le haut de la fenêtre** (partie vide) : agrandit ou réduit selon le réglage de macOS,
+  comme ailleurs. La barre de titre est recouverte par nos vues, donc la coque s'en charge elle-même.
 - **Favoris** : ⌘D, étoile dans la barre d'adresse, menu, palette. Pastilles sous la barre (Classique),
   tuiles dans le panneau (Latéral). Clic ouvre ; ⌘-clic ou clic molette : nouvel onglet ; clic droit : retirer.
 - **⌘F** : `WKWebView find`, barre flottante ; Entrée / ⇧Entrée, ⌘G / ⇧⌘G, Échap.
