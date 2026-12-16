@@ -1,0 +1,22 @@
+// Petrel : l'inspecteur intégré (éléments, console, réseau), ancré en bas de la page.
+#pragma once
+
+#import "petrel.h"
+#import "theme.h"
+
+@interface PInspector : NSObject <WKScriptMessageHandler, WKNavigationDelegate>
+@property(nonatomic, readonly) NSView *view;
+@property(nonatomic, readonly) BOOL open;
+@property(nonatomic, copy) void (^onClose)(void);
+
+- (void)openFor:(WKWebView *)target theme:(PTheme *)theme;
+- (void)follow:(WKWebView *)target;   // l'onglet affiché a changé
+- (void)pageDidCommit:(WKWebView *)web;  // une nouvelle page remplace l'ancienne
+- (void)pageDidLoad:(WKWebView *)web;    // elle a fini de charger
+- (void)inspectAt:(NSPoint)point;      // point en coordonnées de la vue web inspectée
+- (void)applyTheme:(PTheme *)theme;
+- (void)close;
+#ifdef PETREL_DEBUG
+- (void)runInInterface:(NSString *)script;  // tests : agir sur l'interface de l'inspecteur
+#endif
+@end

@@ -1,0 +1,295 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Inspecteur</title>
+<style>
+  :root { color-scheme: {{SCHEME}}; --bg: {{BG}}; --fg: {{FG}}; --dim: {{DIM}}; --accent: {{ACCENT}}; --field: {{FIELD}};
+          --line: color-mix(in srgb, var(--fg) 12%, transparent); }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { display: flex; flex-direction: column; background: var(--bg); color: var(--fg);
+         font: 12px -apple-system, system-ui, sans-serif; overflow: hidden; cursor: default; }
+  header { display: flex; align-items: center; gap: 4px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  button { font: inherit; color: var(--fg); background: none; border: 0; border-radius: 7px; padding: 4px 10px; }
+  button:hover { background: var(--field); }
+  button.on { background: var(--accent); color: #fff; }
+  .spacer { flex: 1; }
+  main { flex: 1; min-height: 0; display: flex; }
+  main > section { display: none; flex: 1; min-width: 0; }
+  main > section.on { display: flex; }
+  .mono, #tree, #side, #log, #net td, #input { font: 11.5px ui-monospace, SFMono-Regular, Menlo, monospace; }
+  #tree { flex: 1.6; overflow: auto; padding: 6px 4px; white-space: nowrap; user-select: none; }
+  #side { flex: 1; overflow: auto; padding: 8px 10px; border-left: 1px solid var(--line); user-select: text; }
+  .row { display: flex; align-items: baseline; padding: 1px 4px; border-radius: 4px; }
+  .row:hover { background: var(--field); }
+  .row.on { background: color-mix(in srgb, var(--accent) 30%, transparent); }
+  .twist { width: 13px; flex: none; color: var(--dim); text-align: center; }
+  .kids { margin-left: 13px; }
+  .tag { color: var(--accent); font-weight: 600; }
+  .name { color: color-mix(in srgb, var(--accent) 55%, var(--fg)); }
+  .value { color: var(--dim); }
+  .comment { color: var(--dim); font-style: italic; }
+  h4 { margin: 10px 0 4px; font: 600 10px -apple-system, sans-serif; letter-spacing: .06em; color: var(--dim);
+       text-transform: uppercase; }
+  h4:first-child { margin-top: 0; }
+  .pair { white-space: pre-wrap; word-break: break-all; }
+  #console { flex-direction: column; }
+  #log { flex: 1; overflow: auto; padding: 4px 0; user-select: text; }
+  .line { padding: 3px 10px; border-bottom: 1px solid var(--line); white-space: pre-wrap; word-break: break-word; }
+  .warn { background: rgba(255, 180, 0, .14); }
+  .error { background: rgba(255, 70, 70, .14); }
+  .input { color: var(--dim); }
+  #input { border: 0; border-top: 1px solid var(--line); background: var(--field); color: var(--fg); padding: 8px 10px;
+           outline: none; }
+  #network { overflow: auto; display: none; }
+  #network.on { display: block; }
+  table { border-collapse: collapse; width: 100%; table-layout: fixed; user-select: text; }
+  th { position: sticky; top: 0; background: var(--bg); text-align: left; font-weight: 600; color: var(--dim); }
+  th, td { padding: 3px 10px; border-bottom: 1px solid var(--line); overflow: hidden; white-space: nowrap;
+           text-overflow: ellipsis; }
+  .num { text-align: right; width: 74px; }
+  .kind { width: 90px; }
+</style>
+<header>
+  <button data-tab="elements" class="on">Éléments</button>
+  <button data-tab="console">Console</button>
+  <button data-tab="network">Réseau</button>
+  <span class="spacer"></span>
+  <button id="pick" title="Choisir un élément dans la page">Sélectionner</button>
+  <button id="refresh" title="Relire la page">Actualiser</button>
+  <button id="reload" title="Recharger la page pour tout capturer">Recharger</button>
+  <button id="close" title="Fermer l’inspecteur">✕</button>
+</header>
+<main>
+  <section id="elements" class="on"><div id="tree"></div><div id="side"></div></section>
+  <section id="console">
+    <div id="log"></div>
+    <input id="input" placeholder="Code JavaScript, puis Entrée" autocomplete="off" spellcheck="false">
+  </section>
+  <section id="network"><table>
+    <thead><tr><th class="kind">Type</th><th>Adresse</th><th class="num">Taille</th><th class="num">Durée</th></tr></thead>
+    <tbody id="net"></tbody>
+  </table></section>
+</main>
+<script>
+(() => {
+  'use strict';
+  // Tout ce qui vient de la page est posé par textContent : jamais interprété comme du HTML.
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, className, text) => {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  };
+  const post = (message) => window.webkit.messageHandlers.petrel.postMessage(message);
+  const waiting = new Map();
+  let request = 0;
+  const ask = (command) =>
+    new Promise((resolve) => {
+      waiting.set(++request, resolve);
+      post({ ...command, req: request });
+    });
+  const agent = (fn, arg) => ask({ cmd: 'agent', fn, arg: arg ?? null });
+
+  let tab = 'elements';
+  let selected = null;
+  const rows = new Map(); // id → { row, kids, open(), item }
+
+  const select = async (id) => {
+    selected?.row.classList.remove('on');
+    selected = rows.get(id) || null;
+    if (!selected) return;
+    selected.row.classList.add('on');
+    selected.row.scrollIntoView({ block: 'nearest' });
+    showDetails(await agent('details', id));
+  };
+
+  const showDetails = (info) => {
+    const side = $('side');
+    side.textContent = '';
+    if (!info) return;
+    const title = (text) => side.append(el('h4', '', text));
+    const pair = (name, value) => {
+      const line = el('div', 'pair');
+      line.append(el('span', 'name', name), el('span', 'value', ': '), el('span', '', value));
+      side.append(line);
+    };
+    const b = info.box;
+    title('Boîte');
+    pair('taille', `${b.width} × ${b.height}`);
+    pair('position', `${b.x}, ${b.y}`);
+    for (const key of ['margin', 'border', 'padding']) {
+      if (b[key].some(Boolean)) pair(key, b[key].join(' '));
+    }
+    if (info.attributes.length) title('Attributs');
+    for (const [name, value] of info.attributes) pair(name, value);
+    title('Styles calculés');
+    for (const [name, value] of info.styles) pair(name, value);
+    title('HTML');
+    side.append(el('div', 'pair', info.html));
+  };
+
+  const addRow = (item, parent) => {
+    const wrap = el('div');
+    const row = el('div', 'row');
+    const twist = el('span', 'twist', item.count ? '▸' : '');
+    const label = el('span');
+    if (item.kind === 'element') {
+      label.append(el('span', 'tag', '<' + item.tag));
+      for (const [name, value] of item.attributes) {
+        label.append(' ', el('span', 'name', name), el('span', 'value', value ? `="${value}"` : ''));
+      }
+      label.append(el('span', 'tag', '>'));
+      if (item.text) label.append(item.text, el('span', 'tag', `</${item.tag}>`));
+    } else {
+      label.className = item.kind === 'comment' ? 'comment' : '';
+      label.textContent = item.kind === 'comment' ? `<!-- ${item.text} -->` : item.text;
+    }
+    const kids = el('div', 'kids');
+    row.append(twist, label);
+    wrap.append(row, kids);
+    parent.append(wrap);
+    let loaded = false;
+    const open = async (want) => {
+      if (!item.count) return;
+      const opening = want ?? twist.textContent === '▸';
+      twist.textContent = opening ? '▾' : '▸';
+      kids.hidden = !opening;
+      if (opening && !loaded) {
+        loaded = true;
+        for (const child of await agent('children', item.id)) addRow(child, kids);
+      }
+    };
+    rows.set(item.id, { row, open, item });
+    twist.onclick = (e) => { e.stopPropagation(); open(); };
+    row.onclick = () => select(item.id);
+    row.ondblclick = () => open();
+    row.onmouseenter = () => agent('highlight', item.id);
+    row.onmouseleave = () => agent('unhighlight');
+    return open;
+  };
+
+  const loadTree = async () => {
+    rows.clear();
+    selected = null;
+    $('tree').textContent = '';
+    $('side').textContent = '';
+    const root = await agent('root');
+    if (!root) return;
+    const open = addRow(root, $('tree'));
+    await open(true);
+    const body = [...rows.values()].find((r) => r.item.tag === 'body');
+    if (body) await body.open(true);
+  };
+
+  const reveal = async (chain) => {
+    if (!chain?.length) return;
+    showTab('elements');
+    for (const id of chain.slice(0, -1)) await rows.get(id)?.open(true);
+    // Un nœud absent (au-delà de la limite) : on montre son plus proche ancêtre.
+    const last = [...chain].reverse().find((id) => rows.has(id));
+    await select(last);
+  };
+
+  const size = (bytes) =>
+    !bytes ? '—' : bytes < 1024 ? `${bytes} o` : bytes < 1048576 ? `${Math.round(bytes / 1024)} Ko` : `${(bytes / 1048576).toFixed(1)} Mo`;
+
+  const loadNetwork = async () => {
+    const list = (await agent('network')) || [];
+    const body = $('net');
+    body.textContent = '';
+    for (const entry of list) {
+      const row = el('tr');
+      const url = el('td', '', entry.url);
+      url.title = entry.url;
+      row.append(
+        el('td', 'kind', entry.type),
+        url,
+        el('td', 'num', size(entry.size)),
+        el('td', 'num', `${entry.time} ms`),
+      );
+      body.append(row);
+    }
+  };
+
+  const log = (level, text) => {
+    const box = $('log');
+    const bottom = box.scrollHeight - box.scrollTop - box.clientHeight < 30;
+    box.append(el('div', 'line ' + level, text));
+    while (box.childElementCount > 1000) box.firstChild.remove();
+    if (bottom) box.scrollTop = box.scrollHeight;
+  };
+
+  const showTab = (name) => {
+    tab = name;
+    for (const button of document.querySelectorAll('[data-tab]')) button.classList.toggle('on', button.dataset.tab === name);
+    for (const section of document.querySelectorAll('main > section')) section.classList.toggle('on', section.id === name);
+    if (name === 'network') loadNetwork();
+    if (name === 'console') $('input').focus();
+  };
+
+  const setPicking = (on) => {
+    $('pick').classList.toggle('on', on);
+    agent('pick', on);
+  };
+
+  for (const button of document.querySelectorAll('[data-tab]')) button.onclick = () => showTab(button.dataset.tab);
+  $('pick').onclick = () => setPicking(!$('pick').classList.contains('on'));
+  $('refresh').onclick = () => (tab === 'network' ? loadNetwork() : loadTree());
+  $('reload').onclick = () => post({ cmd: 'reload' });
+  $('close').onclick = () => post({ cmd: 'close' });
+
+  const history = [];
+  let cursor = 0;
+  $('input').onkeydown = async (event) => {
+    const input = event.target;
+    if (event.key === 'Enter' && input.value.trim()) {
+      const source = input.value;
+      history.push(source);
+      cursor = history.length;
+      input.value = '';
+      log('input', '› ' + source);
+      const result = await ask({ cmd: 'eval', src: source });
+      log(result?.ok ? 'log' : 'error', result?.text ?? 'undefined');
+    } else if (event.key === 'ArrowUp' && cursor > 0) {
+      event.preventDefault();
+      input.value = history[--cursor];
+    } else if (event.key === 'ArrowDown' && cursor < history.length) {
+      input.value = history[++cursor] ?? '';
+    }
+  };
+
+  window.petrel = {
+    reply: (req, value) => {
+      waiting.get(req)?.(value);
+      waiting.delete(req);
+    },
+    console: (level, text) => log(level, text),
+    picked: (chain) => {
+      $('pick').classList.remove('on');
+      reveal(chain);
+    },
+    reveal,
+    // La page a changé : ce qui attendait une réponse n'en aura plus.
+    // Appelé dès que la nouvelle page remplace l'ancienne : ses messages suivent ce repère.
+    committed: () => log('input', '— nouvelle page —'),
+    navigated: () => {
+      waiting.clear();
+      $('pick').classList.remove('on');
+      loadTree();
+      if (tab === 'network') loadNetwork();
+    },
+    reset: () => {
+      waiting.clear();
+      $('log').textContent = '';
+      $('pick').classList.remove('on');
+      loadTree();
+      if (tab === 'network') loadNetwork();
+    },
+    show: showTab,
+  };
+
+  loadTree();
+})();
+</script>

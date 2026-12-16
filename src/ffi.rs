@@ -7,8 +7,8 @@ use std::ffi::{CStr, CString, c_char, c_int};
 use std::ptr;
 
 use crate::{
-    blocker, bookmarks, downloads, history, history_page, omnibox, recovery, start_page, store,
-    style, update,
+    blocker, bookmarks, downloads, history, history_page, inspector, omnibox, recovery, start_page,
+    store, style, update,
 };
 
 /// Sites où le bloqueur est désactivé, séparés par des espaces.
@@ -427,6 +427,48 @@ pub unsafe extern "C" fn petrel_blocker_toggle_site(url: *const c_char) -> c_int
         }
         None => -1,
     }
+}
+
+/// Interface de l'inspecteur aux couleurs du thème.
+///
+/// # Safety
+/// Chaque pointeur doit être nul ou une chaîne C valide.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn petrel_inspector_page(
+    background: *const c_char,
+    text_color: *const c_char,
+    dim: *const c_char,
+    accent: *const c_char,
+    field: *const c_char,
+    dark: c_int,
+) -> *mut c_char {
+    let (background, text_color, dim, accent, field) = unsafe {
+        (
+            text(background),
+            text(text_color),
+            text(dim),
+            text(accent),
+            text(field),
+        )
+    };
+    give(inspector::page(
+        &background,
+        &text_color,
+        &dim,
+        &accent,
+        &field,
+        dark != 0,
+    ))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn petrel_inspector_agent() -> *mut c_char {
+    give(inspector::AGENT.to_owned())
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn petrel_inspector_console() -> *mut c_char {
+    give(inspector::CONSOLE.to_owned())
 }
 
 #[unsafe(no_mangle)]

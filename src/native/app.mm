@@ -158,6 +158,7 @@ constexpr NSEventModifierFlags kCtrlShift = NSEventModifierFlagControl | NSEvent
   [view addItemWithTitle:@"Thème" action:nil keyEquivalent:@""].submenu = themes;
   [view addItem:NSMenuItem.separatorItem];
   AddItem(view, @"Barre latérale", @selector(toggleSidebar:), @"b", b);
+  AddItem(view, @"Inspecteur", @selector(toggleInspector:), @"i", b, kCmdOpt);
   [view addItem:NSMenuItem.separatorItem];
   AddItem(view, @"Agrandir", @selector(zoomIn:), @"+", b);
   AddItem(view, @"Réduire", @selector(zoomOut:), @"-", b);

@@ -33,6 +33,10 @@ char *petrel_blocker_builtin(void);
 char *petrel_blocker_convert(const char *list, int part);  // 0 principal, 1 réseau seul, 2 masquage générique
 int petrel_blocker_site_allowed(const char *url);
 int petrel_blocker_toggle_site(const char *url);
+char *petrel_inspector_page(const char *background, const char *text, const char *dim, const char *accent,
+                            const char *field, int dark);
+char *petrel_inspector_agent(void);
+char *petrel_inspector_console(void);
 char *petrel_version(void);
 char *petrel_update_url(void);
 char *petrel_releases_url(void);

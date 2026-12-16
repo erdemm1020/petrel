@@ -105,6 +105,12 @@ NSString *CSS(NSColor *color) {
   return page ?: @"";
 }
 
+- (NSString *)inspectorHTML {
+  using petrel::Own;
+  return Own(petrel_inspector_page(CSS(_bgTop).UTF8String, CSS(_text).UTF8String, CSS(_dim).UTF8String,
+                                   CSS(_accent).UTF8String, CSS(_surface).UTF8String, _dark ? 1 : 0)) ?: @"";
+}
+
 - (NSString *)historyHTMLQuery:(NSString *)query {
   NSString *background = [NSString stringWithFormat:@"linear-gradient(%@,%@)", CSS(_bgTop), CSS(_bgBottom)];
   using petrel::Own;

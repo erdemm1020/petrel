@@ -4,6 +4,7 @@ mod downloads;
 mod ffi;
 mod history;
 mod history_page;
+mod inspector;
 mod omnibox;
 mod recovery;
 mod start_page;

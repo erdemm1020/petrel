@@ -26,7 +26,8 @@ static inline NSColor *PHex(uint32_t rgb, CGFloat alpha = 1.0) {
 - (NSAppearance *)appearance;
 - (NSColor *)onAccent;  // texte lisible posé sur l'accent
 - (NSString *)startPageHTML;
-- (NSString *)historyHTMLQuery:(NSString *)query;  // page « Historique » filtrée par `query`
+- (NSString *)historyHTMLQuery:(NSString *)query;
+- (NSString *)inspectorHTML;  // page « Historique » filtrée par `query`
 - (NSString *)historyHTMLQuery:(NSString *)query;
 - (NSString *)startPageHTMLPrivate:(BOOL)priv;  // priv : variante « navigation privée »
 @end

@@ -4,6 +4,7 @@
 #import "favicon.h"
 #import "downloads.h"
 #import "find.h"
+#import "inspector.h"
 #import "update.h"
 #import "webview.h"
 #import "layouts.h"
@@ -108,6 +109,7 @@ WKUserScript *PrintScript() {
   PDownloadCenter *_downloadCenter;
   PDownloadsPanel *_downloadsPanel;
   PBlocker *_blocker;
+  PInspector *_inspector;
   NSDate *_lastPagePrint;
 }
 
@@ -222,6 +224,8 @@ WKUserScript *PrintScript() {
   _downloadsPanel.onClose = ^{ [weakFind toggleDownloads:nil]; };
   _downloadCenter.onChange = ^{ [weakFind downloadsChanged]; };
   for (NSView *view in @[ _background, _webCard, _chromeHost ]) [_root addSubview:view];
+  _inspector = [[PInspector alloc] init];
+  _inspector.onClose = ^{ [weakFind closeInspector]; };
 
   __weak PBrowser *weakSelf = self;
   _root.onResize = ^{ [weakSelf relayoutAnimated:NO]; };
@@ -303,6 +307,9 @@ WKUserScript *PrintScript() {
   [content addScriptMessageHandler:self name:@"petrelPrint"];
   configuration.userContentController = content;
   PWebView *web = [[PWebView alloc] initWithFrame:_webCard.bounds configuration:configuration];
+  __weak PBrowser *weakSelf = self;
+  __weak PWebView *weakWeb = web;
+  web.onInspect = ^(NSPoint point) { [weakSelf inspectWeb:weakWeb at:point]; };
   web.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
   web.navigationDelegate = self;
   web.UIDelegate = self;
@@ -359,6 +366,7 @@ WKUserScript *PrintScript() {
   BOOL fade = old.web != nil && old.web != incoming;
   incoming.alphaValue = fade ? 0 : 1;
   [_webCard addSubview:incoming];
+  [_inspector follow:incoming];
   if (!fade) {
     [self pruneWebViews];
     return;
@@ -815,6 +823,39 @@ WKUserScript *PrintScript() {
   [tab.web reload];
 }
 
+#pragma mark - Inspecteur
+
+- (void)openInspector {
+  if (!_selected.web) return;
+  [self closeFind];
+  if (!_inspector.open) [_root addSubview:_inspector.view positioned:NSWindowAbove relativeTo:_chromeHost];
+  [_inspector openFor:_selected.web theme:_theme];
+  [self relayoutAnimated:NO];
+}
+
+- (void)closeInspector {
+  if (!_inspector.open) return;
+  [_inspector close];
+  [self relayoutAnimated:NO];
+  [self focusPage];
+}
+
+- (void)toggleInspector:(id)sender {
+  if (_inspector.open) {
+    [self closeInspector];
+  } else {
+    [self openInspector];
+  }
+}
+
+// Clic droit « Inspecter l'élément » : le point arrive dans le repère de la vue web.
+- (void)inspectWeb:(WKWebView *)web at:(NSPoint)point {
+  if (web != _selected.web) return;
+  if (!web.flipped) point.y = web.bounds.size.height - point.y;
+  [self openInspector];
+  [_inspector inspectAt:point];
+}
+
 #pragma mark - Impression
 
 - (void)printPage:(id)sender {
@@ -913,6 +954,11 @@ WKUserScript *PrintScript() {
     self->_background.frame = bounds;
     self->_chromeHost.frame = bounds;
     NSRect web = [self->_layout layoutInBounds:bounds];
+    if (self->_inspector.open) {  // l'inspecteur prend le bas, la page garde au moins 200 points
+      CGFloat height = MAX(200, MIN(round(web.size.height * 0.45), web.size.height - 208));
+      self->_inspector.view.frame = NSMakeRect(NSMinX(web), NSMaxY(web) - height, web.size.width, height);
+      web.size.height -= height + 8;
+    }
     self->_webCard.frame = web;
     self->_webCard.layer.cornerRadius = self->_layout.webRadius;
     self->_webCard.layer.borderWidth = self->_layout.webRadius > 0 ? 1 : 0;
@@ -934,6 +980,7 @@ WKUserScript *PrintScript() {
   [_toast applyTheme:_theme];
   [_find applyTheme:_theme];
   [_downloadsPanel applyTheme:_theme];
+  if (_inspector.open) [_inspector applyTheme:_theme];
   [_palette applyTheme:_theme];
   [_overlay themeChanged];
   _root.layer.backgroundColor = _theme.bgBottom.CGColor;
@@ -1176,11 +1223,13 @@ WKUserScript *PrintScript() {
 }
 
 - (void)webView:(WKWebView *)web didCommitNavigation:(WKNavigation *)navigation {
+  [_inspector pageDidCommit:web];
   PTab *tab = [self tabForWebView:web];
   if (tab.failedURL && ![web.URL isEqual:tab.failedURL]) tab.failedURL = nil;
 }
 
 - (void)webView:(WKWebView *)web didFinishNavigation:(WKNavigation *)navigation {
+  [_inspector pageDidLoad:web];
   PTab *tab = [self tabForWebView:web];
   if (!tab || tab.failedURL) return;  // la page d'erreur n'est pas une page visitée
   if (tab.isPrivate) return;  // ni historique ni icône pour un onglet privé
@@ -1612,6 +1661,16 @@ static void CollectViews(NSView *root, NSString *className, NSMutableArray<NSVie
     if (i < _downloadCenter.items.count) [_downloadCenter cancel:_downloadCenter.items[i]];
   } else if ([name isEqualToString:@"downloads"]) {
     [self toggleDownloads:nil];
+  } else if ([name isEqualToString:@"inspect"]) {
+    [self toggleInspector:nil];
+  } else if ([name isEqualToString:@"inspjs"]) {
+    [_inspector runInInterface:arg];
+  } else if ([name isEqualToString:@"inspat"]) {  // inspat:x,y
+    NSArray<NSString *> *xy = [arg componentsSeparatedByString:@","];
+    if (xy.count == 2) {
+      [self openInspector];
+      [_inspector inspectAt:NSMakePoint(xy[0].doubleValue, xy[1].doubleValue)];
+    }
   } else if ([name isEqualToString:@"pin"]) {
     [self togglePinCurrent:nil];
   } else if ([name isEqualToString:@"print"]) {
