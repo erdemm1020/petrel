@@ -23,8 +23,9 @@ pas de moteur embarqué, donc une application d'environ 2 Mo (Apple Silicon et I
 Télécharge `Petrel-vX.Y.Z.zip` dans les [publications](https://github.com/erdemm1020/petrel/releases),
 décompresse, glisse `Petrel.app` dans `Applications`. Vérifie l'empreinte avec le fichier `.sha256` si tu veux.
 
-L'application est signée « ad hoc » et non notarisée par Apple : au premier lancement, clic droit sur
-l'application puis **Ouvrir**, ou dans un terminal :
+L'application est signée « ad hoc » et non notarisée par Apple : au premier lancement, macOS la bloque.
+Ouvre-la une fois, puis va dans **Réglages Système > Confidentialité et sécurité** et clique **Ouvrir quand
+même** (sur macOS 13 et 14 : clic droit sur l'application puis **Ouvrir**). Ou dans un terminal :
 
 ```sh
 xattr -dr com.apple.quarantine /Applications/Petrel.app
