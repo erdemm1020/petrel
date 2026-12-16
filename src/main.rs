@@ -1,3 +1,4 @@
+mod blocker;
 mod bookmarks;
 mod downloads;
 mod ffi;

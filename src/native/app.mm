@@ -49,7 +49,7 @@ constexpr NSEventModifierFlags kCtrlShift = NSEventModifierFlagControl | NSEvent
   [_browser start];
   if (_pending.count) [_browser openURLs:_pending];
   _pending = nil;
-  [NSApp activateIgnoringOtherApps:YES];
+  if (!petrel::Headless()) [NSApp activateIgnoringOtherApps:YES];
 #ifdef PETREL_DEBUG
   NSString *script = NSProcessInfo.processInfo.environment[@"PETREL_SCRIPT"];
   if (script.length) [_browser runDebugScript:script];
@@ -102,6 +102,8 @@ constexpr NSEventModifierFlags kCtrlShift = NSEventModifierFlagControl | NSEvent
   [file addItem:NSMenuItem.separatorItem];
   AddItem(file, @"Ouvrir l’adresse", @selector(focusAddress:), @"l", b);
   AddItem(file, @"Palette de commandes", @selector(showPalette:), @"k", b);
+  [file addItem:NSMenuItem.separatorItem];
+  AddItem(file, @"Imprimer…", @selector(printPage:), @"p", b);
 
   NSMenu *edit = AddMenu(bar, @"Édition");
   AddItem(edit, @"Annuler", NSSelectorFromString(@"undo:"), @"z");
@@ -123,6 +125,7 @@ constexpr NSEventModifierFlags kCtrlShift = NSEventModifierFlagControl | NSEvent
   AddItem(nav, @"Historique", @selector(showHistory:), @"y", b);
   AddItem(nav, @"Téléchargements", @selector(toggleDownloads:), @"j", b, kCmdShift);
   AddItem(nav, @"Ajouter ou retirer des favoris", @selector(toggleFavorite:), @"d", b);
+  AddItem(nav, @"Bloquer les pubs sur ce site", @selector(toggleBlockerHere:), @"", b);
   [nav addItem:NSMenuItem.separatorItem];
   AddItem(nav, @"Effacer l’historique…", @selector(clearHistory:), @"", b);
 
@@ -178,7 +181,8 @@ constexpr NSEventModifierFlags kCtrlShift = NSEventModifierFlagControl | NSEvent
 extern "C" int petrel_run(void) {
   @autoreleasepool {
     NSApplication *app = [NSApplication sharedApplication];
-    app.activationPolicy = NSApplicationActivationPolicyRegular;
+    app.activationPolicy =
+        petrel::Headless() ? NSApplicationActivationPolicyProhibited : NSApplicationActivationPolicyRegular;
     PApp *delegate = [[PApp alloc] init];
     app.delegate = delegate;  // l'application ne retient pas son délégué
     [app run];

@@ -9,7 +9,8 @@
 @class PLayout;
 
 @interface PBrowser : NSObject <PTabDelegate, PTabListHost, WKNavigationDelegate, WKUIDelegate,
-                                WKDownloadDelegate, NSWindowDelegate, NSMenuItemValidation>
+                                WKDownloadDelegate, WKScriptMessageHandler, NSWindowDelegate,
+                                NSMenuItemValidation>
 @property(nonatomic, readonly) NSWindow *window;
 @property(nonatomic, readonly) NSView *root;
 @property(nonatomic, readonly) NSArray<PTab *> *tabs;
@@ -71,6 +72,11 @@
 - (void)zoomReset:(id)sender;
 - (void)makeDefaultBrowser:(id)sender;
 - (void)clearHistory:(id)sender;
+- (void)printPage:(id)sender;          // ⌘P
+- (void)toggleBlockerHere:(id)sender;  // active ou désactive le bloqueur sur le site affiché
+@property(nonatomic, readonly, copy) NSString *blockerStatus;
+@property(nonatomic, readonly, copy) NSString *blockerMode;
+- (void)setBlockerMode:(NSString *)mode;
 
 #ifdef PETREL_DEBUG
 - (void)runDebugScript:(NSString *)script;  // builds de débogage seulement

@@ -14,6 +14,7 @@ typedef NS_ENUM(NSInteger, POverlayMode) {
 - (void)dismissAnimated:(BOOL)animated;
 - (void)themeChanged;
 - (void)layoutChanged;
+- (void)blockerChanged;
 - (void)styleChanged;
 - (void)goToStep:(NSInteger)step;  // pour les captures et les tests
 @end

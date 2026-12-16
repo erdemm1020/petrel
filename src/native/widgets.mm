@@ -217,6 +217,8 @@ NSTextField *Label(CGFloat size, NSFontWeight weight) {
   PSuggestions *_suggest;
   PIconButton *_star;
   BOOL _starred;
+  PIconButton *_shield;
+  BOOL _shieldOff;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -258,6 +260,10 @@ NSTextField *Label(CGFloat size, NSFontWeight weight) {
     _star.hidden = YES;
     [self addSubview:_star];
 
+    _shield = [PIconButton symbol:@"shield.lefthalf.filled" tip:@"Bloqueur actif sur ce site" target:self action:@selector(shieldClicked:)];
+    _shield.hidden = YES;
+    [self addSubview:_shield];
+
     _progress = [[PProgressLine alloc] init];
     [self addSubview:_progress];
   }
@@ -272,10 +278,11 @@ NSTextField *Label(CGFloat size, NSFontWeight weight) {
   [super layout];
   NSRect b = self.bounds;
   self.layer.cornerRadius = MIN(b.size.height / 2, R(17));
-  CGFloat starWidth = _star.hidden ? 0 : 26;
+  CGFloat starWidth = (_star.hidden ? 0 : 26) + (_shield.hidden ? 0 : 24);
   _field.frame = NSMakeRect(16, (b.size.height - 18) / 2, MAX(b.size.width - 32 - starWidth, 10), 18);
   CGFloat starSize = MIN(24, b.size.height - 4);
   _star.frame = NSMakeRect(b.size.width - starSize - 6, (b.size.height - starSize) / 2, starSize, starSize);
+  _shield.frame = NSMakeRect(NSMinX(_star.frame) - starSize - 2, _star.frame.origin.y, starSize, starSize);
   _progress.frame = NSMakeRect(0, 0, b.size.width, 2);
 }
 
@@ -292,12 +299,20 @@ NSTextField *Label(CGFloat size, NSFontWeight weight) {
           }];
   [_progress applyTheme:theme];
   [_star applyTheme:theme];
+  [_shield applyTheme:theme];
   [self refreshStar];
 }
 
 - (void)refreshStar {
   [_star setSymbol:_starred ? @"star.fill" : @"star" tip:_starred ? @"Retirer des favoris (⌘D)" : @"Ajouter aux favoris (⌘D)"];
   if (_theme) _star.contentTintColor = _starred ? _theme.accent : _theme.dim;
+  [_shield setSymbol:_shieldOff ? @"shield.slash" : @"shield.lefthalf.filled"
+                 tip:_shieldOff ? @"Bloqueur désactivé sur ce site" : @"Bloqueur actif sur ce site"];
+  if (_theme) _shield.contentTintColor = _shieldOff ? _theme.dim : _theme.accent;
+}
+
+- (void)shieldClicked:(id)sender {
+  if (_onShield) _onShield();
 }
 
 - (void)starClicked:(id)sender {
@@ -310,7 +325,10 @@ NSTextField *Label(CGFloat size, NSFontWeight weight) {
   NSString *scheme = url.scheme.lowercaseString;
   BOOL canStar = !startPage && ([scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"]);
   _starred = canStar && petrel_bookmark_contains(_full.UTF8String) != 0;
-  if (_star.hidden == canStar) {
+  BOOL shield = canStar && ![Setting(@"blocker.mode") isEqualToString:@"off"];
+  _shieldOff = shield && petrel_blocker_site_allowed(_full.UTF8String) != 0;
+  if (_star.hidden == canStar || _shield.hidden == shield) {
+    _shield.hidden = !shield;
     _star.hidden = !canStar;
     [self setNeedsLayout:YES];
   }

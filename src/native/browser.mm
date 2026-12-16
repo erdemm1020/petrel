@@ -1,9 +1,11 @@
 #import "browser.h"
 
+#import "blocker.h"
 #import "favicon.h"
 #import "downloads.h"
 #import "find.h"
 #import "update.h"
+#import "webview.h"
 #import "layouts.h"
 #import "overlay.h"
 #import "palette.h"
@@ -56,6 +58,14 @@ NSString *const kErrorPage =
      "a{color:{{ACCENT}};text-decoration:none;font-weight:600}</style>"
      "<h1>Impossible d’ouvrir la page</h1><p><code>{{URL}}</code></p><p>{{MESSAGE}}</p>{{RETRY}}";
 
+// `window.print()` n'ouvre rien dans une WKWebView : la page demande, Petrel imprime.
+WKUserScript *PrintScript() {
+  return [[WKUserScript alloc]
+        initWithSource:@"window.print = () => window.webkit.messageHandlers.petrelPrint.postMessage('');"
+         injectionTime:WKUserScriptInjectionTimeAtDocumentStart
+      forMainFrameOnly:YES];
+}
+
 }  // namespace
 
 // Vue racine : prévient le navigateur quand sa taille change.
@@ -97,6 +107,8 @@ NSString *const kErrorPage =
   NSTimer *_saveTimer;
   PDownloadCenter *_downloadCenter;
   PDownloadsPanel *_downloadsPanel;
+  PBlocker *_blocker;
+  NSDate *_lastPagePrint;
 }
 
 #pragma mark - Accesseurs
@@ -126,8 +138,13 @@ NSString *const kErrorPage =
   _config.applicationNameForUserAgent = SafariToken();
   _config.preferences.elementFullscreenEnabled = YES;
 
+  __weak PBrowser *weakBlocker = self;
+  _blocker = [[PBlocker alloc] init];
+  _blocker.onChange = ^{ [weakBlocker blockerDidChange]; };
+
   [self buildWindow];
   [self restoreSession];
+  [_blocker start];
 
   _layout = [PLayout layoutWithIdentifier:_layoutIdentifier browser:self];
   [_layout installIn:_chromeHost];
@@ -135,7 +152,7 @@ NSString *const kErrorPage =
   [self relayoutAnimated:NO];
 
   _palette = [[PPalette alloc] initWithBrowser:self];
-  [_window makeKeyAndOrderFront:nil];
+  [self presentWindow];
   [self focusPage];
 
   __weak PBrowser *weakSelf = self;
@@ -165,6 +182,10 @@ NSString *const kErrorPage =
   }
 }
 
+- (void)presentWindow {
+  if (!Headless()) [_window makeKeyAndOrderFront:nil];  // fantôme : la fenêtre existe mais n'est jamais affichée
+}
+
 - (void)buildWindow {
   _window = [[NSWindow alloc]
       initWithContentRect:NSMakeRect(0, 0, 1280, 820)
@@ -179,7 +200,7 @@ NSString *const kErrorPage =
   _window.minSize = NSMakeSize(900, 680);
   _window.delegate = self;
   [_window center];
-  _window.frameAutosaveName = @"PetrelMainWindow";
+  if (!Headless()) _window.frameAutosaveName = @"PetrelMainWindow";
 
   _root = [[PRootView alloc] initWithFrame:NSMakeRect(0, 0, 1280, 820)];
   _root.wantsLayer = YES;
@@ -274,7 +295,12 @@ NSString *const kErrorPage =
 #pragma mark - Vues web
 
 - (WKWebView *)makeWebWithConfiguration:(WKWebViewConfiguration *)configuration {
-  WKWebView *web = [[WKWebView alloc] initWithFrame:_webCard.bounds configuration:configuration];
+  // Un gestionnaire de contenu par vue : le bloqueur se règle page par page.
+  WKUserContentController *content = [[WKUserContentController alloc] init];
+  [content addUserScript:PrintScript()];
+  [content addScriptMessageHandler:self name:@"petrelPrint"];
+  configuration.userContentController = content;
+  PWebView *web = [[PWebView alloc] initWithFrame:_webCard.bounds configuration:configuration];
   web.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
   web.navigationDelegate = self;
   web.UIDelegate = self;
@@ -311,6 +337,7 @@ NSString *const kErrorPage =
   if (tab.web) return;
   id state = tab.savedState;
   [tab attachWeb:[self makeWebWithConfiguration:[self configurationFor:tab]]];
+  [_blocker applyTo:tab.web.configuration.userContentController url:tab.url];
   if (!load) return;
   if (tab.showsStartPage) {
     [self loadStartPage:tab];
@@ -441,7 +468,7 @@ NSString *const kErrorPage =
   for (NSURL *url in urls) {
     if (IsWebScheme(url.scheme.lowercaseString)) [self openTab:url select:YES];
   }
-  [_window makeKeyAndOrderFront:nil];
+  [self presentWindow];
 }
 
 - (void)newTab:(id)sender {
@@ -517,7 +544,7 @@ NSString *const kErrorPage =
 - (void)navigateInput:(NSString *)text {
   NSURL *url = Resolve(text);
   if (!url || !_selected) {
-    NSBeep();
+    Beep();
     return;
   }
   [self wake:_selected load:NO];
@@ -709,11 +736,81 @@ NSString *const kErrorPage =
   if (_selected) [_layout tabUpdated:_selected];  // l'étoile de la barre d'adresse
 }
 
+#pragma mark - Bloqueur
+
+- (void)blockerDidChange {
+  for (PTab *tab in _tabs) {
+    if (tab.web) [_blocker applyTo:tab.web.configuration.userContentController url:tab.url];
+  }
+  [_overlay blockerChanged];
+  if (_selected) [_layout tabUpdated:_selected];  // le bouclier de la barre d'adresse
+}
+
+- (NSString *)blockerStatus { return _blocker.status; }
+- (NSString *)blockerMode { return _blocker.mode; }
+- (void)setBlockerMode:(NSString *)mode { [_blocker setMode:mode]; }
+
+// Désactive ou réactive le bloqueur sur le site affiché, puis recharge la page.
+- (void)toggleBlockerHere:(id)sender {
+  PTab *tab = _selected;
+  if (!tab || tab.showsStartPage || !IsHTTP(tab.url)) return;
+  if ([_blocker.mode isEqualToString:kBlockerOff]) {
+    [self toast:@"Le bloqueur est désactivé dans les réglages" symbol:@"shield.slash" top:NO action:nil];
+    return;
+  }
+  int off = petrel_blocker_toggle_site(tab.url.absoluteString.UTF8String);
+  if (off < 0) return;
+  [self toast:[NSString stringWithFormat:off ? @"Bloqueur désactivé sur %@" : @"Bloqueur réactivé sur %@", tab.host]
+       symbol:off ? @"shield.slash" : @"shield.lefthalf.filled"
+          top:NO
+       action:nil];
+  [self blockerDidChange];
+  [tab.web reload];
+}
+
+#pragma mark - Impression
+
+- (void)printPage:(id)sender {
+  PTab *tab = _selected;
+  if (!tab.web || (tab.showsStartPage && !tab.internalPage)) {
+    Beep();
+    return;
+  }
+  if (_window.attachedSheet) return;
+  NSPrintInfo *info = [NSPrintInfo.sharedPrintInfo copy];
+  info.horizontalPagination = NSPrintingPaginationModeFit;
+  info.verticallyCentered = NO;
+#ifdef PETREL_DEBUG
+  if (Headless()) {  // pas de boîte d'impression : un PDF, à l'emplacement donné
+    const char *path = getenv("PETREL_PRINT_PDF");
+    if (!path) return;
+    info.jobDisposition = NSPrintSaveJob;
+    info.dictionary[NSPrintJobSavingURL] = [NSURL fileURLWithPath:@(path)];
+  }
+#endif
+  NSPrintOperation *operation = [tab.web printOperationWithPrintInfo:info];
+  operation.jobTitle = tab.displayTitle;
+  operation.view.frame = tab.web.bounds;  // sans cela, la feuille sort blanche
+  if (Headless()) {
+    operation.showsPrintPanel = NO;
+    operation.showsProgressPanel = NO;
+  }
+  [operation runOperationModalForWindow:_window delegate:nil didRunSelector:NULL contextInfo:nil];
+}
+
+- (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message {
+  if (![message.name isEqualToString:@"petrelPrint"] || message.webView != _selected.web) return;
+  // Une page ne peut pas enchaîner les boîtes d'impression.
+  if (_lastPagePrint && -_lastPagePrint.timeIntervalSinceNow < 5) return;
+  _lastPagePrint = NSDate.date;
+  [self printPage:nil];
+}
+
 #pragma mark - Recherche dans la page
 
 - (void)findInPage:(id)sender {
   if (!_selected || _selected.showsStartPage) {
-    NSBeep();
+    Beep();
     return;
   }
   [_find applyTheme:_theme];
@@ -908,7 +1005,7 @@ NSString *const kErrorPage =
   alert.informativeText = @"Toutes les pages visitées seront oubliées. Les onglets ouverts restent en place.";
   [alert addButtonWithTitle:@"Effacer"];
   [alert addButtonWithTitle:@"Annuler"];
-  if ([alert runModal] != NSAlertFirstButtonReturn) return;
+  if (RunAlert(alert) != NSAlertFirstButtonReturn) return;
   petrel_history_clear();
   [self toast:@"Historique effacé" symbol:@"trash" top:NO action:nil];
 }
@@ -938,6 +1035,13 @@ NSString *const kErrorPage =
   SEL action = item.action;
   if (action == @selector(goBack:)) return _selected.canGoBack;
   if (action == @selector(goForward:)) return _selected.canGoForward;
+  if (action == @selector(printPage:)) return _selected.web && (!_selected.showsStartPage || _selected.internalPage);
+  if (action == @selector(toggleBlockerHere:)) {
+    BOOL page = _selected && !_selected.showsStartPage && IsHTTP(_selected.url) && ![_blocker.mode isEqualToString:kBlockerOff];
+    BOOL off = page && petrel_blocker_site_allowed(_selected.url.absoluteString.UTF8String);
+    item.state = page && !off ? NSControlStateValueOn : NSControlStateValueOff;
+    return page;
+  }
   if (action == @selector(reopenClosedTab:)) return _closed.count > 0;
   if (action == @selector(checkForUpdates:)) {
     NSArray<NSString *> *known = [(Setting(@"update.available") ?: @"") componentsSeparatedByString:@"\t"];
@@ -975,6 +1079,7 @@ NSString *const kErrorPage =
     return;
   }
   if (!url || IsWebScheme(scheme)) {
+    if (action.targetFrame.isMainFrame) [_blocker applyTo:web.configuration.userContentController url:url];
     handler(WKNavigationActionPolicyAllow);
     return;
   }
@@ -1099,7 +1204,7 @@ NSString *const kErrorPage =
   alert.accessoryView = box;
   [alert addButtonWithTitle:@"Se connecter"];
   [alert addButtonWithTitle:@"Annuler"];
-  if ([alert runModal] == NSAlertFirstButtonReturn) {
+  if (RunAlert(alert) == NSAlertFirstButtonReturn) {
     handler(NSURLSessionAuthChallengeUseCredential,
             [NSURLCredential credentialWithUser:user.stringValue
                                        password:secret.stringValue
@@ -1157,7 +1262,8 @@ NSString *const kErrorPage =
 - (void)downloadDidFinish:(WKDownload *)download {
   PDownloadItem *item = [_downloadCenter finish:download];
   if (!item) return;
-  [NSDistributedNotificationCenter.defaultCenter postNotificationName:@"com.apple.DownloadFileFinished"
+  if (!Headless())  // fait sauter la pile Téléchargements du Dock
+    [NSDistributedNotificationCenter.defaultCenter postNotificationName:@"com.apple.DownloadFileFinished"
                                                                object:item.file.path];
   if (_downloadsPanel.showing) return;
   NSURL *file = item.file;
@@ -1229,7 +1335,7 @@ NSString *const kErrorPage =
   NSAlert *alert = [[NSAlert alloc] init];
   alert.messageText = frame.request.URL.host ?: @"Petrel";
   alert.informativeText = message;
-  [alert runModal];
+  RunAlert(alert);
   handler();
 }
 
@@ -1242,7 +1348,7 @@ NSString *const kErrorPage =
   alert.informativeText = message;
   [alert addButtonWithTitle:@"OK"];
   [alert addButtonWithTitle:@"Annuler"];
-  handler([alert runModal] == NSAlertFirstButtonReturn);
+  handler(RunAlert(alert) == NSAlertFirstButtonReturn);
 }
 
 - (void)webView:(WKWebView *)web
@@ -1258,13 +1364,17 @@ NSString *const kErrorPage =
   alert.accessoryView = field;
   [alert addButtonWithTitle:@"OK"];
   [alert addButtonWithTitle:@"Annuler"];
-  handler([alert runModal] == NSAlertFirstButtonReturn ? field.stringValue : nil);
+  handler(RunAlert(alert) == NSAlertFirstButtonReturn ? field.stringValue : nil);
 }
 
 - (void)webView:(WKWebView *)web
     runOpenPanelWithParameters:(WKOpenPanelParameters *)parameters
               initiatedByFrame:(WKFrameInfo *)frame
              completionHandler:(void (^)(NSArray<NSURL *> *))handler {
+  if (Headless()) {
+    handler(nil);
+    return;
+  }
   NSOpenPanel *panel = [NSOpenPanel openPanel];
   panel.allowsMultipleSelection = parameters.allowsMultipleSelection;
   panel.canChooseDirectories = parameters.allowsDirectories;
@@ -1323,6 +1433,39 @@ static void CollectViews(NSView *root, NSString *className, NSMutableArray<NSVie
   [source mouseUp:make(NSEventTypeLeftMouseUp, end)];
 }
 
+// Capture de la fenêtre sans passer par l'écran : chaque vue web rend son image, qu'on pose un instant
+// par-dessus elle, puis toute la vue racine est dessinée dans un fichier PNG.
+- (void)debugSnapshot:(NSString *)path {
+  NSMutableArray<NSView *> *webs = [NSMutableArray array];
+  CollectViews(_root, @"WKWebView", webs);
+  CollectViews(_root, @"PWebView", webs);
+  [self debugSnapshot:path webs:webs images:[NSMutableArray array]];
+}
+
+- (void)debugSnapshot:(NSString *)path webs:(NSArray<NSView *> *)webs images:(NSMutableArray<NSImageView *> *)images {
+  if (images.count < webs.count) {
+    WKWebView *web = (WKWebView *)webs[images.count];
+    [web takeSnapshotWithConfiguration:nil completionHandler:^(NSImage *image, NSError *error) {
+      NSImageView *still = [[NSImageView alloc] initWithFrame:web.frame];
+      still.imageScaling = NSImageScaleAxesIndependently;
+      still.image = image;
+      if (error) fprintf(stderr, "snap: %s\n", error.localizedDescription.UTF8String);
+      [images addObject:still];
+      [self debugSnapshot:path webs:webs images:images];
+    }];
+    return;
+  }
+  for (NSUInteger i = 0; i < webs.count; i++) {
+    [webs[i].superview addSubview:images[i] positioned:NSWindowAbove relativeTo:webs[i]];
+  }
+  [_root layoutSubtreeIfNeeded];
+  NSBitmapImageRep *rep = [_root bitmapImageRepForCachingDisplayInRect:_root.bounds];
+  [_root cacheDisplayInRect:_root.bounds toBitmapImageRep:rep];
+  [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:path atomically:YES];
+  for (NSImageView *still in images) [still removeFromSuperview];
+  fprintf(stderr, "snap: %s\n", path.UTF8String);
+}
+
 - (void)runDebugScript:(NSString *)script {
   for (NSString *entry in [script componentsSeparatedByString:@";"]) {
     NSRange eq = [entry rangeOfString:@"="];
@@ -1339,7 +1482,9 @@ static void CollectViews(NSView *root, NSString *className, NSMutableArray<NSVie
   NSRange colon = [command rangeOfString:@":"];
   NSString *name = colon.location == NSNotFound ? command : [command substringToIndex:colon.location];
   NSString *arg = colon.location == NSNotFound ? @"" : [command substringFromIndex:NSMaxRange(colon)];
-  if ([name isEqualToString:@"layout"]) {
+  if ([name isEqualToString:@"snap"]) {  // snap:/chemin.png
+    [self debugSnapshot:arg];
+  } else if ([name isEqualToString:@"layout"]) {
     [self setLayoutIdentifier:arg animated:YES];
   } else if ([name isEqualToString:@"theme"]) {
     [self setTheme:[PTheme themeWithIdentifier:arg] animated:YES];
@@ -1416,6 +1561,16 @@ static void CollectViews(NSView *root, NSString *className, NSMutableArray<NSVie
     if (i < _downloadCenter.items.count) [_downloadCenter cancel:_downloadCenter.items[i]];
   } else if ([name isEqualToString:@"downloads"]) {
     [self toggleDownloads:nil];
+  } else if ([name isEqualToString:@"print"]) {
+    [self printPage:nil];
+  } else if ([name isEqualToString:@"shield"]) {
+    [self toggleBlockerHere:nil];
+  } else if ([name isEqualToString:@"blocker"]) {  // blocker:off | light | full
+    [_blocker setMode:arg];
+  } else if ([name isEqualToString:@"eval"]) {  // eval:code : écrit le résultat sur la sortie d'erreur
+    [_selected.web evaluateJavaScript:arg completionHandler:^(id value, NSError *error) {
+      fprintf(stderr, "eval: %s\n", [NSString stringWithFormat:@"%@", error ? error.localizedDescription : value].UTF8String);
+    }];
   } else if ([name isEqualToString:@"webcrash"]) {
     [self webViewWebContentProcessDidTerminate:_selected.web];
   } else if ([name isEqualToString:@"update"]) {

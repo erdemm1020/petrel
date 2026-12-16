@@ -732,7 +732,7 @@ static NSArray<NSArray<NSString *> *> *Rows(NSString *raw) {
   heading.frame = NSMakeRect(0, 0, w, 40);
   [content addSubview:heading];
 
-  NSSegmentedControl *pages = [self segmented:@[ @"Apparence", @"Interface", @"Général" ]
+  NSSegmentedControl *pages = [self segmented:@[ @"Apparence", @"Interface", @"Protection", @"Général" ]
                                      selected:_step
                                        action:@selector(pageChanged:)
                                    identifier:@"page"
@@ -743,6 +743,7 @@ static NSArray<NSArray<NSString *> *> *Rows(NSString *raw) {
   switch (_step) {
     case 0: [self buildAppearancePage:content width:w theme:theme]; break;
     case 1: [self buildInterfacePage:content width:w theme:theme]; break;
+    case 2: [self buildProtectionPage:content width:w theme:theme]; break;
     default: [self buildGeneralPage:content width:w theme:theme]; break;
   }
 }
@@ -786,6 +787,42 @@ static NSArray<NSArray<NSString *> *> *Rows(NSString *raw) {
   [content addSubview:reset];
 }
 
+- (void)buildProtectionPage:(NSView *)content width:(CGFloat)w theme:(PTheme *)theme {
+  CGFloat y = 100;
+  NSArray<NSString *> *modes = @[ @"full", @"light", @"off" ];
+  NSUInteger index = [modes indexOfObject:_browser.blockerMode];
+  NSSegmentedControl *mode = [self segmented:@[ @"Complet", @"Léger", @"Non" ]
+                                    selected:index == NSNotFound ? 0 : (NSInteger)index
+                                      action:@selector(blockerChosen:)
+                                  identifier:@"blocker"
+                                       theme:theme];
+  y += [self addRowAt:y title:@"Bloqueur de pubs et traqueurs" hint:_browser.blockerStatus
+              control:mode content:content width:w theme:theme];
+
+  PPillButton *clear = [[PPillButton alloc] init];
+  clear.target = _browser;
+  clear.action = @selector(clearHistory:);
+  [clear setTitle:@"Effacer…" theme:theme];
+  y += [self addRowAt:y title:@"Historique" hint:@"Les pages visitées servent aux suggestions."
+              control:clear content:content width:w theme:theme];
+
+  NSTextField *note = Text(@"Complet : EasyList, EasyPrivacy et Liste FR, téléchargées puis rafraîchies tous les "
+                            "quatre jours.\nUn site casse ? Clique le bouclier dans la barre d’adresse.",
+                           [NSFont systemFontOfSize:12.5], theme.dim);
+  note.frame = NSMakeRect(0, y + 16, w, 40);
+  [content addSubview:note];
+}
+
+// Le bloqueur a avancé (liste prête, téléchargement) : la page affichée suit.
+- (void)blockerChanged {
+  if (_presented && !self.onboarding && _step == 2) [self showStep:_step animated:NO];
+}
+
+- (void)blockerChosen:(NSSegmentedControl *)sender {
+  NSArray<NSString *> *modes = @[ @"full", @"light", @"off" ];
+  [_browser setBlockerMode:modes[(NSUInteger)MAX(0, MIN(sender.selectedSegment, 2))]];
+}
+
 - (void)buildGeneralPage:(NSView *)content width:(CGFloat)w theme:(PTheme *)theme {
   CGFloat y = 100;
   NSArray<NSString *> *values = @[ @"0", @"5", @"10", @"30" ];
@@ -822,7 +859,6 @@ static NSArray<NSArray<NSString *> *> *Rows(NSString *raw) {
   };
   Action actions[] = {
       {@"Petrel", versionHint, available ? @"Voir" : @"Rechercher", @selector(checkForUpdates:), _browser},
-      {@"Historique", @"Les pages visitées servent aux suggestions.", @"Effacer…", @selector(clearHistory:), _browser},
       {@"Tutoriel", @"Revoir la présentation de Petrel.", @"Revoir", @selector(showTutorial:), _browser},
       {@"Navigateur par défaut", @"Ouvre dans Petrel les liens des autres apps.", @"Définir", @selector(makeDefaultBrowser:), _browser},
   };

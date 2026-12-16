@@ -128,6 +128,7 @@ static CGFloat ClassicToolbar() { return S(44); }
   _bar.onSubmit = ^(NSString *text) { [browser navigateInput:text]; };
   _bar.onCancel = ^{ [browser focusPage]; };
   _bar.onStar = ^{ [browser toggleFavorite:nil]; };
+  _bar.onShield = ^{ [browser toggleBlockerHere:nil]; };
   _favorites = [[PFavoritesBar alloc] initWithTiles:NO];
   _favorites.onOpen = ^(NSString *url, BOOL newTab) { [browser openFavorite:url newTab:newTab]; };
   _favorites.onRemove = ^(NSString *url) { [browser removeFavorite:url]; };
@@ -236,6 +237,7 @@ static CGFloat PanelWidth() { return S(256); }
   _bar.onSubmit = ^(NSString *text) { [browser navigateInput:text]; };
   _bar.onCancel = ^{ [browser focusPage]; };
   _bar.onStar = ^{ [browser toggleFavorite:nil]; };
+  _bar.onShield = ^{ [browser toggleBlockerHere:nil]; };
   _favorites = [[PFavoritesBar alloc] initWithTiles:YES];
   _favorites.onOpen = ^(NSString *url, BOOL newTab) { [browser openFavorite:url newTab:newTab]; };
   _favorites.onRemove = ^(NSString *url) { [browser removeFavorite:url]; };
@@ -374,6 +376,7 @@ static CGFloat PillHeight() { return S(46); }
   _bar.onSubmit = ^(NSString *text) { [browser navigateInput:text]; };
   _bar.onCancel = ^{ [browser focusPage]; };
   _bar.onStar = ^{ [browser toggleFavorite:nil]; };
+  _bar.onShield = ^{ [browser toggleBlockerHere:nil]; };
 
   _pillShadow = [[PFlippedView alloc] init];
   _pillShadow.wantsLayer = YES;

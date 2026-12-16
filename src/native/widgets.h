@@ -35,6 +35,7 @@
 @property(nonatomic, copy) void (^onSubmit)(NSString *text);
 @property(nonatomic, copy) void (^onCancel)(void);
 @property(nonatomic, copy) void (^onStar)(void);  // clic sur l'étoile des favoris
+@property(nonatomic, copy) void (^onShield)(void);  // clic sur le bouclier du bloqueur
 @property(nonatomic, readonly) BOOL editing;
 - (void)setURL:(NSURL *)url startPage:(BOOL)startPage;
 - (void)setProgress:(double)progress loading:(BOOL)loading;

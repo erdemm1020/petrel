@@ -29,6 +29,10 @@ void petrel_download_add(const char *path, const char *url, unsigned long long s
 char *petrel_download_list(void);
 void petrel_download_remove(const char *path);
 void petrel_download_clear(void);
+char *petrel_blocker_builtin(void);
+char *petrel_blocker_convert(const char *list, int part);  // 0 principal, 1 réseau seul, 2 masquage générique
+int petrel_blocker_site_allowed(const char *url);
+int petrel_blocker_toggle_site(const char *url);
 char *petrel_version(void);
 char *petrel_update_url(void);
 char *petrel_releases_url(void);
@@ -75,6 +79,29 @@ inline NSURL *Resolve(NSString *text) {
 }
 
 inline NSString *Display(NSString *url) { return Own(petrel_display(url.UTF8String)) ?: @""; }
+// Mode fantôme (builds de débogage, PETREL_HEADLESS=1) : rien n'apparaît à l'écran, pas d'icône dans le
+// Dock, pas de vol de focus, pas de son. Les tests tournent pendant que la machine sert à autre chose.
+inline bool Headless() {
+#ifdef PETREL_DEBUG
+  static const bool on = getenv("PETREL_HEADLESS") != nullptr;
+  return on;
+#else
+  return false;
+#endif
+}
+
+// Toute boîte de dialogue passe par ici : en mode fantôme elle ne s'ouvre pas et la réponse est
+// « Annuler » (ou « la première » avec PETREL_CONFIRM=1).
+inline NSModalResponse RunAlert(NSAlert *alert) {
+  if (!Headless()) return [alert runModal];
+  fprintf(stderr, "alert: %s\n", alert.messageText.UTF8String);
+  return getenv("PETREL_CONFIRM") ? NSAlertFirstButtonReturn : NSAlertSecondButtonReturn;
+}
+
+inline void Beep() {
+  if (!Headless()) NSBeep();
+}
+
 inline NSString *Setting(NSString *key) { return Own(petrel_setting_get(key.UTF8String)); }
 inline void SetSetting(NSString *key, NSString *value) {
   petrel_setting_set(key.UTF8String, value.UTF8String);

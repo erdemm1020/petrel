@@ -7,9 +7,12 @@ use std::ffi::{CStr, CString, c_char, c_int};
 use std::ptr;
 
 use crate::{
-    bookmarks, downloads, history, history_page, omnibox, recovery, start_page, store, style,
-    update,
+    blocker, bookmarks, downloads, history, history_page, omnibox, recovery, start_page, store,
+    style, update,
 };
+
+/// Sites où le bloqueur est désactivé, séparés par des espaces.
+const ALLOW_KEY: &str = "blocker.allow";
 
 unsafe extern "C" {
     /// Ouvre l'application et bloque jusqu'à sa fermeture.
@@ -368,6 +371,64 @@ pub extern "C" fn petrel_download_clear() {
 }
 
 /// Numéro de version de Petrel.
+/// Liste intégrée du bloqueur, au format `WKContentRuleList`.
+#[unsafe(no_mangle)]
+pub extern "C" fn petrel_blocker_builtin() -> *mut c_char {
+    give(blocker::builtin().json)
+}
+
+/// Convertit une liste Adblock Plus ; chaîne vide s'il n'en reste aucune règle.
+/// `part` : 0 blocage et masquage par site, 1 blocage seul, 2 masquage générique.
+///
+/// # Safety
+/// `list` doit être nul ou une chaîne C valide.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn petrel_blocker_convert(list: *const c_char, part: c_int) -> *mut c_char {
+    let list = unsafe { text(list) };
+    let part = match part {
+        1 => blocker::Part::Network,
+        2 => blocker::Part::Generic,
+        _ => blocker::Part::Main,
+    };
+    give(blocker::convert(&list, part).json)
+}
+
+/// Le bloqueur est-il désactivé sur le site de cette adresse ?
+///
+/// # Safety
+/// `url` doit être nul ou une chaîne C valide.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn petrel_blocker_site_allowed(url: *const c_char) -> c_int {
+    let url = unsafe { text(url) };
+    let allow = store::global()
+        .get(ALLOW_KEY)
+        .unwrap_or_default()
+        .to_owned();
+    c_int::from(blocker::site_allowed(&allow, &url))
+}
+
+/// Bascule le site. Rend 1 (désactivé ici), 0 (actif ici) ou -1 (adresse sans site).
+///
+/// # Safety
+/// `url` doit être nul ou une chaîne C valide.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn petrel_blocker_toggle_site(url: *const c_char) -> c_int {
+    let url = unsafe { text(url) };
+    let allow = store::global()
+        .get(ALLOW_KEY)
+        .unwrap_or_default()
+        .to_owned();
+    match blocker::toggle_site(&allow, &url) {
+        Some((allow, off)) => {
+            if let Err(error) = store::global().set(ALLOW_KEY, &allow) {
+                eprintln!("petrel : réglage « {ALLOW_KEY} » non enregistré : {error}");
+            }
+            c_int::from(off)
+        }
+        None => -1,
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn petrel_version() -> *mut c_char {
     give(update::CURRENT.to_owned())

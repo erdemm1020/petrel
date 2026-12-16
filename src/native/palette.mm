@@ -197,6 +197,8 @@ BOOL Matches(NSString *haystack, NSString *query) {
   add(@"Nouvel onglet", @"⌘T", @"plus", ^{ [browser newTab:nil]; });
   add(@"Nouvel onglet privé", @"⌘⇧N", @"eye.slash", ^{ [browser newPrivateTab:nil]; });
   add(@"Fermer l’onglet", @"⌘W", @"xmark", ^{ [browser closeCurrentTab:nil]; });
+  add(@"Imprimer", @"⌘P", @"printer", ^{ [browser printPage:nil]; });
+  add(@"Bloquer les pubs sur ce site (oui / non)", @"Bloqueur", @"shield.lefthalf.filled", ^{ [browser toggleBlockerHere:nil]; });
   add(@"Téléchargements", @"⇧⌘J", @"arrow.down.circle", ^{ [browser toggleDownloads:nil]; });
   add(@"Historique", @"⌘Y", @"clock", ^{ [browser showHistory:nil]; });
   add(@"Ajouter ou retirer des favoris", @"⌘D", @"star", ^{ [browser toggleFavorite:nil]; });
