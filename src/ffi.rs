@@ -458,7 +458,8 @@ pub unsafe extern "C" fn petrel_string_free(s: *mut c_char) {
 mod tests {
     use super::*;
 
-    /// L'historique est global au processus : les tests qui le modifient passent un par un.
+    /// Les magasins (historique, favoris, téléchargements, réglages) sont globaux au processus :
+    /// les tests qui les modifient passent un par un.
     fn history_lock() -> std::sync::MutexGuard<'static, ()> {
         static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
         LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -578,6 +579,7 @@ mod tests {
 
     #[test]
     fn bookmarks_go_through_the_boundary() {
+        let _lock = history_lock();
         let _dir = test_dir();
         let url = CString::new("https://example.com/").unwrap();
         let title = CString::new("Exemple").unwrap();
@@ -650,6 +652,7 @@ mod tests {
 
     #[test]
     fn bookmarks_can_be_reordered() {
+        let _lock = history_lock();
         let _dir = test_dir();
         let (a, b) = (c("https://ordre-a.example/"), c("https://ordre-b.example/"));
         let t = c("t");
@@ -674,6 +677,7 @@ mod tests {
 
     #[test]
     fn downloads_are_listed_newest_first_and_removed_from_the_list_only() {
+        let _lock = history_lock();
         let _dir = test_dir();
         let (one, two) = (c("/tmp/petrel-ffi-un.bin"), c("/tmp/petrel-ffi-deux.bin"));
         let url = c("https://a.example/f");
@@ -714,6 +718,7 @@ mod tests {
 
     #[test]
     fn launch_flag_detects_a_crash_until_a_clean_exit() {
+        let _lock = history_lock();
         let _dir = test_dir();
         petrel_launch_end();
         assert_eq!(petrel_launch_begin(), 0);
