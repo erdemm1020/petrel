@@ -233,13 +233,15 @@ WKUserScript *PrintScript() {
   NSString *raw = Setting(@"session") ?: @"";
   for (NSString *line in [raw componentsSeparatedByString:@"\n"]) {
     if (line.length == 0) continue;
-    NSRange tab = [line rangeOfString:@"\t"];
-    NSString *address = tab.location == NSNotFound ? line : [line substringToIndex:tab.location];
-    NSString *title = tab.location == NSNotFound ? @"" : [line substringFromIndex:NSMaxRange(tab)];
+    // adresse \t titre [\t pin]
+    NSArray<NSString *> *fields = [line componentsSeparatedByString:@"\t"];
+    NSString *address = fields[0];
+    NSString *title = fields.count > 1 ? fields[1] : @"";
     NSURL *url = address.length ? [NSURL URLWithString:address] : nil;
     if (address.length && !(url && IsWebScheme(url.scheme.lowercaseString))) continue;
     PTab *restored = [[PTab alloc] initWithURL:url title:title];
     restored.delegate = self;
+    restored.pinned = fields.count > 2 && [fields[2] isEqualToString:@"pin"];
     [_tabs addObject:restored];
   }
   if (_tabs.count == 0) {
@@ -274,7 +276,7 @@ WKUserScript *PrintScript() {
     NSString *title = [[tab.title ?: @"" stringByReplacingOccurrencesOfString:@"\t" withString:@" "]
         stringByReplacingOccurrencesOfString:@"\n"
                                   withString:@" "];
-    [lines addObject:[NSString stringWithFormat:@"%@\t%@", address, title]];
+    [lines addObject:[NSString stringWithFormat:@"%@\t%@%@", address, title, tab.pinned ? @"\tpin" : @""]];
   }
   SetSetting(@"session", [lines componentsJoinedByString:@"\n"]);
   SetSetting(@"session.active", [NSString stringWithFormat:@"%lu", (unsigned long)index]);
@@ -481,8 +483,49 @@ WKUserScript *PrintScript() {
 
 - (void)closeCurrentTab:(id)sender {
   if (_overlay.superview) return;
-  if (_selected) [self closeTab:_selected];
+  if (_selected.pinned) {
+    [self putAsidePinned:_selected];
+  } else if (_selected) {
+    [self closeTab:_selected];
+  }
 }
+
+// ⌘W sur un onglet épinglé ne le perd pas : il s'endort et un autre onglet prend la main.
+- (void)putAsidePinned:(PTab *)tab {
+  PTab *next = nil;
+  for (PTab *other in _tabs) {
+    if (!other.pinned) {
+      next = other;
+      break;
+    }
+  }
+  if (next) {
+    [self selectTab:next];
+  } else {
+    [self openTab:nil select:YES];
+  }
+  [tab discard];
+}
+
+- (NSUInteger)pinnedCount {
+  NSUInteger count = 0;
+  for (PTab *tab in _tabs) count += tab.pinned;
+  return count;
+}
+
+// Épingler place l'onglet à la fin des épinglés ; détacher le remet juste après eux.
+- (void)togglePin:(PTab *)tab {
+  if (!tab || tab.isPrivate || ![_tabs containsObject:tab]) return;
+  [_tabs removeObject:tab];
+  tab.pinned = !tab.pinned;
+  [_tabs insertObject:tab atIndex:[self pinnedCount]];
+  [_layout tabsChanged:YES];
+  [_layout tabUpdated:tab];
+  [self relayoutAnimated:YES];
+  [self scheduleSave];
+}
+
+- (void)togglePinCurrent:(id)sender { [self togglePin:_selected]; }
 
 - (void)reopenClosedTab:(id)sender {
   NSURL *url = _closed.lastObject;
@@ -513,11 +556,15 @@ WKUserScript *PrintScript() {
 - (NSArray<PTab *> *)tabsForList { return _tabs; }
 - (PTab *)selectedTabForList { return _selected; }
 - (void)tabList:(id)list selectTab:(PTab *)tab { [self selectTab:tab]; }
-- (void)tabList:(id)list closeTab:(PTab *)tab { [self closeTab:tab]; }
+- (void)tabList:(id)list closeTab:(PTab *)tab {
+  if (!tab.pinned) [self closeTab:tab];  // le clic molette ne ferme pas un épinglé
+}
+- (void)tabList:(id)list togglePin:(PTab *)tab { [self togglePin:tab]; }
 
 - (void)tabList:(id)list moveTab:(PTab *)tab toIndex:(NSUInteger)index {
   NSUInteger from = [_tabs indexOfObject:tab];
   if (from == NSNotFound || index >= _tabs.count || from == index) return;
+  if (tab.pinned != (index < [self pinnedCount])) return;
   [_tabs removeObjectAtIndex:from];
   [_tabs insertObject:tab atIndex:index];
   [_layout tabsChanged:YES];
@@ -526,7 +573,7 @@ WKUserScript *PrintScript() {
 
 - (void)tabList:(id)list closeOthers:(PTab *)keep {
   for (PTab *tab in [_tabs copy]) {
-    if (tab != keep) [self closeTab:tab];
+    if (tab != keep && !tab.pinned) [self closeTab:tab];
   }
   [self selectTab:keep];
 }
@@ -1035,6 +1082,10 @@ WKUserScript *PrintScript() {
   SEL action = item.action;
   if (action == @selector(goBack:)) return _selected.canGoBack;
   if (action == @selector(goForward:)) return _selected.canGoForward;
+  if (action == @selector(togglePinCurrent:)) {
+    item.title = _selected.pinned ? @"Détacher l’onglet" : @"Épingler l’onglet";
+    return _selected && !_selected.isPrivate;
+  }
   if (action == @selector(printPage:)) return _selected.web && (!_selected.showsStartPage || _selected.internalPage);
   if (action == @selector(toggleBlockerHere:)) {
     BOOL page = _selected && !_selected.showsStartPage && IsHTTP(_selected.url) && ![_blocker.mode isEqualToString:kBlockerOff];
@@ -1316,7 +1367,7 @@ WKUserScript *PrintScript() {
   WKWebView *popup = [self makeWebWithConfiguration:configuration];
   [tab attachWeb:popup];
   NSUInteger opener = [_tabs indexOfObject:[self tabForWebView:web] ?: _selected];
-  [_tabs insertObject:tab atIndex:opener == NSNotFound ? _tabs.count : opener + 1];
+  [_tabs insertObject:tab atIndex:opener == NSNotFound ? _tabs.count : MAX(opener + 1, [self pinnedCount])];
   [_layout tabsChanged:YES];
   [self relayoutAnimated:YES];
   [self selectTab:tab];
@@ -1561,6 +1612,8 @@ static void CollectViews(NSView *root, NSString *className, NSMutableArray<NSVie
     if (i < _downloadCenter.items.count) [_downloadCenter cancel:_downloadCenter.items[i]];
   } else if ([name isEqualToString:@"downloads"]) {
     [self toggleDownloads:nil];
+  } else if ([name isEqualToString:@"pin"]) {
+    [self togglePinCurrent:nil];
   } else if ([name isEqualToString:@"print"]) {
     [self printPage:nil];
   } else if ([name isEqualToString:@"shield"]) {

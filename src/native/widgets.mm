@@ -422,6 +422,7 @@ NSTextField *Label(CGFloat size, NSFontWeight weight) {
   BOOL _showsIcon;
   NSTextField *_title;
   PIconButton *_close;
+  NSImageView *_pin;  // repère des onglets épinglés dans la barre latérale
   PTheme *_theme;
   NSTrackingArea *_area;
   BOOL _hover;
@@ -459,6 +460,9 @@ NSTextField *Label(CGFloat size, NSFontWeight weight) {
       _close = [PIconButton symbol:@"xmark" tip:@"Fermer l’onglet" target:self action:@selector(closeClicked:)];
       _close.image = Symbol(@"xmark", 9, NSFontWeightBold);
       [self addSubview:_close];
+      _pin = [NSImageView imageViewWithImage:Symbol(@"pin.fill", 9, NSFontWeightBold)];
+      _pin.hidden = YES;
+      [self addSubview:_pin];
     }
   }
   return self;
@@ -469,7 +473,8 @@ NSTextField *Label(CGFloat size, NSFontWeight weight) {
   NSRect b = self.bounds;
   self.layer.cornerRadius = MIN(_style == PTabStyleDot ? R(15) : R(9), b.size.height / 2);
   CGFloat badge = S(_style == PTabStyleDot ? 20 : 18);
-  if (_style == PTabStyleDot) {
+  BOOL compact = _style == PTabStyleChip && _tab.pinned;  // épinglé : l'icône seule
+  if (_style == PTabStyleDot || compact) {
     _badge.frame = NSMakeRect((b.size.width - badge) / 2, (b.size.height - badge) / 2, badge, badge);
   } else {
     CGFloat pad = _style == PTabStyleRow ? 10 : 9;
@@ -477,6 +482,7 @@ NSTextField *Label(CGFloat size, NSFontWeight weight) {
     CGFloat closeSize = 20;
     CGFloat closeX = b.size.width - closeSize - 5;
     _close.frame = NSMakeRect(closeX, (b.size.height - closeSize) / 2, closeSize, closeSize);
+    _pin.frame = NSMakeRect(closeX + 3, (b.size.height - 14) / 2, 14, 14);
     CGFloat titleX = pad + badge + 8;
     CGFloat titleRight = (_hover || _selected) ? closeX - 2 : b.size.width - pad;
     _title.frame = NSMakeRect(titleX, (b.size.height - 16) / 2, MAX(titleRight - titleX, 0), 16);
@@ -530,9 +536,18 @@ NSTextField *Label(CGFloat size, NSFontWeight weight) {
   self.layer.borderWidth = _selected ? 1 : 0;
   self.layer.borderColor = _theme.line.CGColor;
 
-  BOOL showClose = _hover || _selected;
+  BOOL pinned = tab.pinned;
+  BOOL compact = pinned && _style == PTabStyleChip;
+  BOOL showClose = !pinned && (_hover || _selected);
   _close.alphaValue = showClose ? 1 : 0;
   _close.hidden = !showClose;
+  _title.hidden = compact;
+  _pin.hidden = !(pinned && _style == PTabStyleRow);
+  _pin.contentTintColor = _theme.dim;
+  if (_style == PTabStyleDot && pinned) {  // parmi les pastilles, un liseré d'accent
+    self.layer.borderWidth = 1;
+    self.layer.borderColor = [_theme.accent colorWithAlphaComponent:0.7].CGColor;
+  }
   [self setNeedsLayout:YES];
 
   if (tab.loading) {
@@ -612,9 +627,19 @@ NSTextField *Label(CGFloat size, NSFontWeight weight) {
 
 - (NSMenu *)menuForEvent:(NSEvent *)event {
   NSMenu *menu = [[NSMenu alloc] init];
+  if (!_tab.isPrivate) {  // un onglet privé ne se garde pas
+    [menu addItemWithTitle:_tab.pinned ? @"Détacher l’onglet" : @"Épingler l’onglet"
+                    action:@selector(togglePinClicked:)
+             keyEquivalent:@""].target = self;
+    [menu addItem:NSMenuItem.separatorItem];
+  }
   [menu addItemWithTitle:@"Fermer l’onglet" action:@selector(closeClicked:) keyEquivalent:@""].target = self;
   [menu addItemWithTitle:@"Fermer les autres onglets" action:@selector(closeOthersClicked:) keyEquivalent:@""].target = self;
   return menu;
+}
+
+- (void)togglePinClicked:(id)sender {
+  if (_onTogglePin && _tab) _onTogglePin(_tab);
 }
 
 - (void)closeOthersClicked:(id)sender {
@@ -672,12 +697,24 @@ NSTextField *Label(CGFloat size, NSFontWeight weight) {
   return _style == PTabStyleRow ? 2 : (_style == PTabStyleDot ? 6 : 4);
 }
 
+// Les onglets épinglés sont toujours en tête de liste.
+- (NSUInteger)pinnedCount {
+  NSUInteger count = 0;
+  for (PTab *tab in [_host tabsForList]) count += tab.pinned;
+  return count;
+}
+
+- (CGFloat)pinnedWidth {
+  return S(38);
+}
+
 - (CGFloat)contentLength {
   NSUInteger n = [_host tabsForList].count;
   if (n == 0) return 0;
   CGFloat gaps = [self gap] * (n - 1);
+  NSUInteger pinned = [self pinnedCount];
   switch (_style) {
-    case PTabStyleChip: return n * 200 + gaps;
+    case PTabStyleChip: return pinned * [self pinnedWidth] + (n - pinned) * 200 + gaps;
     case PTabStyleRow: return n * S(34) + gaps;
     case PTabStyleDot: return n * S(30) + gaps;
   }
@@ -694,6 +731,7 @@ NSTextField *Label(CGFloat size, NSFontWeight weight) {
   item.onSelect = ^(PTab *t) { [weakSelf.host tabList:weakSelf selectTab:t]; };
   item.onClose = ^(PTab *t) { [weakSelf.host tabList:weakSelf closeTab:t]; };
   item.onCloseOthers = ^(PTab *t) { [weakSelf.host tabList:weakSelf closeOthers:t]; };
+  item.onTogglePin = ^(PTab *t) { [weakSelf.host tabList:weakSelf togglePin:t]; };
   item.onDrag = ^(PTab *t, NSEvent *event, int phase) { [weakSelf dragTab:t event:event phase:phase]; };
   if (_theme) [item applyTheme:_theme];
   return item;
@@ -705,9 +743,13 @@ NSTextField *Label(CGFloat size, NSFontWeight weight) {
   switch (_style) {
     case PTabStyleChip: {
       CGFloat h = MIN(S(30), b.size.height);
-      CGFloat avail = b.size.width - gap * (count - 1);
-      CGFloat w = MAX(56, MIN(200, count ? avail / count : 200));
-      return NSMakeRect(index * (w + gap), (b.size.height - h) / 2, w, h);
+      NSUInteger pinned = MIN([self pinnedCount], count);
+      CGFloat narrow = [self pinnedWidth], start = pinned * (narrow + gap);
+      if (index < pinned) return NSMakeRect(index * (narrow + gap), (b.size.height - h) / 2, narrow, h);
+      NSUInteger wide = count - pinned;
+      CGFloat avail = b.size.width - start - gap * (wide - 1);
+      CGFloat w = MAX(56, MIN(200, wide ? avail / wide : 200));
+      return NSMakeRect(start + (index - pinned) * (w + gap), (b.size.height - h) / 2, w, h);
     }
     case PTabStyleRow:
       return NSMakeRect(0, index * (S(34) + gap), b.size.width, S(34));
@@ -763,6 +805,7 @@ NSTextField *Label(CGFloat size, NSFontWeight weight) {
       item.frame = [self frameForIndex:i of:n];
       item.alphaValue = 1;
       item.selected = (tabs[i] == selected);
+      [item setNeedsLayout:YES];
       [item layoutSubtreeIfNeeded];
     }
   });
@@ -814,7 +857,10 @@ NSTextField *Label(CGFloat size, NSFontWeight weight) {
     }
     item.frame = frame;
 
+    // On ne quitte pas son groupe (épinglés ou non) en glissant.
+    NSUInteger pinned = [self pinnedCount];
     NSUInteger target = NearestSlot(slots, p);
+    target = tab.pinned ? MIN(target, pinned - 1) : MAX(target, pinned);
     if (target == _dragIndex) return;
     _dragIndex = target;
     NSMutableArray<PTab *> *order = [tabs mutableCopy];

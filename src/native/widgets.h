@@ -55,6 +55,7 @@ typedef NS_ENUM(NSInteger, PTabStyle) {
 @property(nonatomic, copy) void (^onSelect)(PTab *);
 @property(nonatomic, copy) void (^onClose)(PTab *);
 @property(nonatomic, copy) void (^onCloseOthers)(PTab *);
+@property(nonatomic, copy) void (^onTogglePin)(PTab *);
 // Glisser pour réordonner : phase 0 début, 1 déplacement, 2 fin.
 @property(nonatomic, copy) void (^onDrag)(PTab *, NSEvent *, int phase);
 @property(nonatomic, readonly) NSPoint downPoint;  // où le clic a commencé (coordonnées de la fenêtre)
@@ -69,6 +70,7 @@ typedef NS_ENUM(NSInteger, PTabStyle) {
 - (void)tabList:(id)list selectTab:(PTab *)tab;
 - (void)tabList:(id)list closeTab:(PTab *)tab;
 - (void)tabList:(id)list closeOthers:(PTab *)tab;
+- (void)tabList:(id)list togglePin:(PTab *)tab;
 - (void)tabList:(id)list moveTab:(PTab *)tab toIndex:(NSUInteger)index;
 @end
 

@@ -73,6 +73,7 @@
 - (void)makeDefaultBrowser:(id)sender;
 - (void)clearHistory:(id)sender;
 - (void)printPage:(id)sender;          // ⌘P
+- (void)togglePinCurrent:(id)sender;
 - (void)toggleBlockerHere:(id)sender;  // active ou désactive le bloqueur sur le site affiché
 @property(nonatomic, readonly, copy) NSString *blockerStatus;
 @property(nonatomic, readonly, copy) NSString *blockerMode;
