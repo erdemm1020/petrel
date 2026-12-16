@@ -31,6 +31,7 @@ NSString *Letter(NSString *host) {
 @property(nonatomic, copy) NSString *url;
 @property(nonatomic, copy) void (^onOpen)(NSString *url, BOOL newTab);
 @property(nonatomic, copy) void (^onRemove)(NSString *url);
+@property(nonatomic, copy) void (^onRename)(NSString *url, NSString *title);
 @property(nonatomic, copy) void (^onDrag)(PFavoriteChip *, NSEvent *, int phase);
 @property(nonatomic, readonly) NSPoint downPoint;
 - (instancetype)initWithURL:(NSString *)url title:(NSString *)title tile:(BOOL)tile;
@@ -45,7 +46,7 @@ NSString *Letter(NSString *host) {
   BOOL _tile, _hover;
   PTheme *_theme;
   NSTrackingArea *_area;
-  NSString *_host;
+  NSString *_host, *_name;
   NSPoint _downPoint;
   BOOL _dragging, _openInTab;
 }
@@ -55,6 +56,7 @@ NSString *Letter(NSString *host) {
     _url = [url copy];
     _tile = tile;
     _host = Display(url);
+    _name = [title copy];
     self.wantsLayer = YES;
     self.toolTip = title.length ? [NSString stringWithFormat:@"%@\n%@", title, url] : url;
 
@@ -191,6 +193,7 @@ NSString *Letter(NSString *host) {
   [menu addItemWithTitle:@"Ouvrir" action:@selector(openHere:) keyEquivalent:@""].target = self;
   [menu addItemWithTitle:@"Ouvrir dans un nouvel onglet" action:@selector(openInTab:) keyEquivalent:@""].target = self;
   [menu addItem:NSMenuItem.separatorItem];
+  [menu addItemWithTitle:@"Renommer…" action:@selector(renameMe:) keyEquivalent:@""].target = self;
   [menu addItemWithTitle:@"Retirer des favoris" action:@selector(removeMe:) keyEquivalent:@""].target = self;
   return menu;
 }
@@ -200,6 +203,9 @@ NSString *Letter(NSString *host) {
 }
 - (void)openInTab:(id)sender {
   if (_onOpen) _onOpen(_url, YES);
+}
+- (void)renameMe:(id)sender {
+  if (_onRename) _onRename(_url, _name);
 }
 - (void)removeMe:(id)sender {
   if (_onRemove) _onRemove(_url);
@@ -259,6 +265,7 @@ NSString *Letter(NSString *host) {
     PFavoriteChip *chip = [[PFavoriteChip alloc] initWithURL:cols[0] title:cols.count > 1 ? cols[1] : @"" tile:_tiles];
     chip.onOpen = ^(NSString *url, BOOL newTab) { if (weakSelf.onOpen) weakSelf.onOpen(url, newTab); };
     chip.onRemove = ^(NSString *url) { if (weakSelf.onRemove) weakSelf.onRemove(url); };
+    chip.onRename = ^(NSString *url, NSString *title) { if (weakSelf.onRename) weakSelf.onRename(url, title); };
     chip.onDrag = ^(PFavoriteChip *c, NSEvent *event, int phase) { [weakSelf dragChip:c event:event phase:phase]; };
     if (_theme) [chip applyTheme:_theme];
     [_doc addSubview:chip];

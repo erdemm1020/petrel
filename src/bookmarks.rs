@@ -71,6 +71,19 @@ impl Bookmarks {
         removed
     }
 
+    /// Change le nom affiché. Un nom vide fait réapparaître celui du site.
+    pub fn rename(&mut self, url: &str, title: &str) -> bool {
+        let Some(url) = normalize(url) else {
+            return false;
+        };
+        let Some(item) = self.items.iter_mut().find(|b| b.url == url) else {
+            return false;
+        };
+        item.title = clean_title(title);
+        self.save();
+        true
+    }
+
     /// Place la page à la position `index` (comptée dans la liste finale). `false` si rien ne change.
     pub fn move_to(&mut self, url: &str, index: usize) -> bool {
         let Some(url) = normalize(url) else {
@@ -156,6 +169,16 @@ pub fn global() -> MutexGuard<'static, Bookmarks> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_favorite_can_be_renamed() {
+        let mut marks = Bookmarks::new(None);
+        marks.add("https://a.example/", "Ancien");
+        assert!(marks.rename("https://a.example/", "Mon\tsite\n préféré"));
+        assert!(!marks.list()[0].title.contains(['\t', '\n']));
+        assert!(marks.list()[0].title.starts_with("Mon"));
+        assert!(!marks.rename("https://absent.example/", "x"));
+    }
 
     #[test]
     fn add_keeps_order_and_refuses_duplicates() {

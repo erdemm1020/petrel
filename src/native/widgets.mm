@@ -219,6 +219,8 @@ NSTextField *Label(CGFloat size, NSFontWeight weight) {
   BOOL _starred;
   PIconButton *_shield;
   BOOL _shieldOff;
+  NSButton *_zoom;
+  NSInteger _zoomPercent;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -262,6 +264,13 @@ NSTextField *Label(CGFloat size, NSFontWeight weight) {
     _shield.hidden = YES;
     [self addSubview:_shield];
 
+    _zoom = [NSButton buttonWithTitle:@"" target:self action:@selector(zoomClicked:)];
+    _zoom.bordered = NO;
+    _zoom.wantsLayer = YES;
+    _zoom.toolTip = @"Revenir au zoom habituel (⌘0)";
+    _zoom.hidden = YES;
+    [self addSubview:_zoom];
+
     _progress = [[PProgressLine alloc] init];
     [self addSubview:_progress];
   }
@@ -276,11 +285,15 @@ NSTextField *Label(CGFloat size, NSFontWeight weight) {
   [super layout];
   NSRect b = self.bounds;
   self.layer.cornerRadius = MIN(b.size.height / 2, R(17));
-  CGFloat starWidth = (_star.hidden ? 0 : 26) + (_shield.hidden ? 0 : 24);
+  CGFloat zoomWidth = _zoom.hidden ? 0 : 50;
+  CGFloat starWidth = (_star.hidden ? 0 : 26) + (_shield.hidden ? 0 : 24) + zoomWidth;
   _field.frame = NSMakeRect(16, (b.size.height - 18) / 2, MAX(b.size.width - 32 - starWidth, 10), 18);
   CGFloat starSize = MIN(24, b.size.height - 4);
   _star.frame = NSMakeRect(b.size.width - starSize - 6, (b.size.height - starSize) / 2, starSize, starSize);
   _shield.frame = NSMakeRect(NSMinX(_star.frame) - starSize - 2, _star.frame.origin.y, starSize, starSize);
+  CGFloat right = !_shield.hidden ? NSMinX(_shield.frame) : !_star.hidden ? NSMinX(_star.frame) : b.size.width - 8;
+  _zoom.frame = NSMakeRect(right - 48, (b.size.height - 20) / 2, 46, 20);
+  _zoom.layer.cornerRadius = MIN(10, R(10));
   _progress.frame = NSMakeRect(0, 0, b.size.width, 2);
 }
 
@@ -299,6 +312,7 @@ NSTextField *Label(CGFloat size, NSFontWeight weight) {
   [_star applyTheme:theme];
   [_shield applyTheme:theme];
   [self refreshStar];
+  [self refreshZoom];
 }
 
 - (void)refreshStar {
@@ -307,6 +321,30 @@ NSTextField *Label(CGFloat size, NSFontWeight weight) {
   [_shield setSymbol:_shieldOff ? @"shield.slash" : @"shield.lefthalf.filled"
                  tip:_shieldOff ? @"Bloqueur désactivé sur ce site" : @"Bloqueur actif sur ce site"];
   if (_theme) _shield.contentTintColor = _shieldOff ? _theme.dim : _theme.accent;
+}
+
+- (void)refreshZoom {
+  _zoom.layer.backgroundColor = [_theme.accent colorWithAlphaComponent:0.18].CGColor;
+  _zoom.attributedTitle = [[NSAttributedString alloc]
+      initWithString:[NSString stringWithFormat:@"%ld %%", (long)_zoomPercent]
+          attributes:@{
+            NSForegroundColorAttributeName : _theme.text ?: NSColor.labelColor,
+            NSFontAttributeName : [NSFont monospacedDigitSystemFontOfSize:10.5 weight:NSFontWeightSemibold],
+          }];
+}
+
+- (void)setZoom:(NSInteger)percent {
+  _zoomPercent = percent;
+  BOOL hidden = percent == 0;
+  if (_zoom.hidden != hidden) {
+    _zoom.hidden = hidden;
+    [self setNeedsLayout:YES];
+  }
+  [self refreshZoom];
+}
+
+- (void)zoomClicked:(id)sender {
+  if (_onZoom) _onZoom();
 }
 
 - (void)shieldClicked:(id)sender {

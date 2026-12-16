@@ -19,6 +19,7 @@
 @property(nonatomic) BOOL showsStartPage;
 @property(nonatomic, copy) NSString *internalPage;   // « history » : page interne de Petrel, nil sinon
 @property(nonatomic, copy) NSString *internalQuery;  // recherche en cours dans cette page
+@property(nonatomic) NSInteger zoom;  // onglet privé : zoom choisi (jamais écrit), 0 sinon
 @property(nonatomic) BOOL pinned;     // épinglé : en tête, compact, gardé d’un lancement à l’autre
 @property(nonatomic) BOOL isPrivate;  // onglet privé : rien sur disque, magasin WebKit éphémère
 @property(nonatomic, copy) NSURL *failedURL;     // adresse dont le chargement a échoué

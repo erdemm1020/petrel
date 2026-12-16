@@ -532,7 +532,7 @@ pub fn convert(list: &str, part: Part) -> Rules {
 }
 
 /// Hôte nu d'une adresse (`https://www.a.com/x` → `a.com`).
-fn site_of(url: &str) -> Option<String> {
+pub(crate) fn site_of(url: &str) -> Option<String> {
     if !url.starts_with("http://") && !url.starts_with("https://") {
         return None;
     }

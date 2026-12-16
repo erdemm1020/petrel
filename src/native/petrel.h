@@ -21,6 +21,12 @@ int petrel_bookmark_contains(const char *url);
 void petrel_bookmark_remove(const char *url);
 char *petrel_bookmark_list(void);
 int petrel_bookmark_move(const char *url, int index);
+int petrel_bookmark_rename(const char *url, const char *title);
+int petrel_zoom_default(void);
+void petrel_zoom_set_default(int percent);
+int petrel_zoom_next(int current, int direction);
+int petrel_zoom_for(const char *url);
+int petrel_zoom_remember(const char *url, int percent);
 char *petrel_history_page(const char *background, const char *text, const char *dim, const char *accent,
                           const char *field, int dark, double corner, const char *query, long long tz_offset);
 int petrel_history_remove(const char *url);

@@ -1,17 +1,21 @@
+<p align="center"><img src="assets/logo.png" width="128" alt="Logo de Petrel : un oiseau blanc au-dessus des vagues"></p>
+
 # Petrel
 
 Un navigateur macOS minimal. Cœur en Rust, coque en Objective-C++, rendu par le WebKit du système :
-pas de moteur embarqué, donc une application d'environ 2 Mo (Apple Silicon et Intel) et peu de mémoire.
+pas de moteur embarqué, donc une application d'environ 3 Mo (Apple Silicon et Intel) et peu de mémoire.
 
 - **Onglets** qui s'endorment quand on ne s'en sert plus (déchargés après 10 minutes par défaut), et
   **onglets épinglés**.
 - **Bloqueur de publicités et de pisteurs**, désactivable site par site.
 - **Inspecteur** intégré (⌥⌘I ou clic droit) : éléments, console, réseau.
 - **Impression** (⌘P).
+- **Réglages rapides** (roue en haut à droite) : zoom, thème, disposition, bloqueur.
+- **Zoom** : une taille pour toutes les pages, et celle d'un site retenue (⌘+ / ⌘−, ⌘0 pour revenir).
 - **Quatre dispositions** : Classique, Latéral, Îlot, Zen. **Huit thèmes.** Arrondis, densité, animations
   et taille du texte réglables.
 - **Navigation privée** (⌘⇧N) : rien sur le disque, ni historique, ni cookies, ni icônes.
-- **Favoris** sous la barre d'adresse, **historique** consultable, **recherche dans la page**,
+- **Favoris** sous la barre d'adresse, renommables (clic droit), **historique** consultable, **recherche dans la page**,
   **téléchargements** avec progression, **palette de commandes** (⌘K).
 - **Glisser-déposer** pour réordonner les onglets et les favoris.
 - **Reprise après plantage** : la session revient, sans recharger en boucle une page fautive.
@@ -45,7 +49,7 @@ Apple Silicon et Intel, macOS 13 ou plus.
 | ⌘1…9 | onglet par numéro |
 | ⌘⌥1…4 · ⌘B | disposition · barre latérale |
 | ⌘R · ⌘[ · ⌘] | recharger · précédent · suivant |
-| ⌘+ · ⌘- · ⌘0 | zoom |
+| ⌘+ · ⌘- · ⌘0 | zoom du site · retour au zoom habituel |
 | ⌘, | réglages |
 
 ## Données et vie privée

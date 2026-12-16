@@ -103,7 +103,7 @@ NSTextField *TitleLabel() {
 
 @implementation PClassicLayout {
   PTabListView *_list;
-  PIconButton *_plus, *_back, *_forward, *_reload;
+  PIconButton *_plus, *_back, *_forward, *_reload, *_gear;
   PAddressBar *_bar;
   PFavoritesBar *_favorites;
   PFlippedView *_rule;
@@ -124,18 +124,21 @@ static CGFloat ClassicToolbar() { return S(44); }
   _back = Button(browser, @"chevron.left", @"Précédent", @selector(goBack:));
   _forward = Button(browser, @"chevron.right", @"Suivant", @selector(goForward:));
   _reload = Button(browser, @"arrow.clockwise", @"Recharger", @selector(reloadOrStop:));
+  _gear = Button(browser, @"gearshape", @"Réglages", @selector(toggleQuickSettings:));
   _bar = [[PAddressBar alloc] init];
   _bar.onSubmit = ^(NSString *text) { [browser navigateInput:text]; };
   _bar.onCancel = ^{ [browser focusPage]; };
   _bar.onStar = ^{ [browser toggleFavorite:nil]; };
   _bar.onShield = ^{ [browser toggleBlockerHere:nil]; };
+  _bar.onZoom = ^{ [browser zoomReset:nil]; };
   _favorites = [[PFavoritesBar alloc] initWithTiles:NO];
   _favorites.onOpen = ^(NSString *url, BOOL newTab) { [browser openFavorite:url newTab:newTab]; };
   _favorites.onRemove = ^(NSString *url) { [browser removeFavorite:url]; };
+  _favorites.onRename = ^(NSString *url, NSString *title) { [browser renameFavorite:url title:title]; };
   [_favorites reload];
   _rule = [[PFlippedView alloc] init];
   _rule.wantsLayer = YES;
-  for (NSView *view in @[ _list, _plus, _back, _forward, _reload, _bar, _favorites, _rule ]) [self.container addSubview:view];
+  for (NSView *view in @[ _list, _plus, _back, _forward, _reload, _gear, _bar, _favorites, _rule ]) [self.container addSubview:view];
 }
 
 - (NSRect)layoutInBounds:(NSRect)bounds {
@@ -143,10 +146,11 @@ static CGFloat ClassicToolbar() { return S(44); }
   CGFloat w = bounds.size.width;
   CGFloat chrome = ClassicStrip() + ClassicToolbar();
 
-  CGFloat left = 84, rightPad = 12 + 30;
+  CGFloat left = 84, rightPad = 12 + 30 + 42;
   CGFloat listWidth = MAX(MIN([_list contentLength], w - left - rightPad), 0);
   _list.frame = NSMakeRect(left, 0, listWidth, ClassicStrip());
   _plus.frame = NSMakeRect(left + listWidth + 4, (ClassicStrip() - 30) / 2, 30, 30);
+  _gear.frame = NSMakeRect(w - 40, (ClassicStrip() - 30) / 2, 30, 30);
 
   CGFloat y = ClassicStrip() + (ClassicToolbar() - 30) / 2;
   _back.frame = NSMakeRect(12, y, 30, 30);
@@ -167,6 +171,7 @@ static CGFloat ClassicToolbar() { return S(44); }
   SyncReload(_reload, tab.loading);
   [_bar setURL:tab.url startPage:tab.showsStartPage];
   [_bar setProgress:tab.progress loading:tab.loading];
+  [_bar setZoom:self.browser.zoomBadge];
 }
 
 - (void)tabsChanged:(BOOL)animated {
@@ -184,7 +189,7 @@ static CGFloat ClassicToolbar() { return S(44); }
 }
 
 - (void)applyTheme:(PTheme *)theme {
-  for (PIconButton *button in @[ _plus, _back, _forward, _reload ]) [button applyTheme:theme];
+  for (PIconButton *button in @[ _plus, _back, _forward, _reload, _gear ]) [button applyTheme:theme];
   [_bar applyTheme:theme];
   [_list applyTheme:theme];
   [_favorites applyTheme:theme];
@@ -232,15 +237,17 @@ static CGFloat PanelWidth() { return S(256); }
   _new = Button(browser, @"plus", @"Nouvel onglet (⌘T)", @selector(newTab:));
   _new.imagePosition = NSImageLeft;
   _new.alignment = NSTextAlignmentLeft;
-  _gear = Button(browser, @"gearshape", @"Réglages (⌘,)", @selector(showSettings:));
+  _gear = Button(browser, @"gearshape", @"Réglages", @selector(toggleQuickSettings:));
   _bar = [[PAddressBar alloc] init];
   _bar.onSubmit = ^(NSString *text) { [browser navigateInput:text]; };
   _bar.onCancel = ^{ [browser focusPage]; };
   _bar.onStar = ^{ [browser toggleFavorite:nil]; };
   _bar.onShield = ^{ [browser toggleBlockerHere:nil]; };
+  _bar.onZoom = ^{ [browser zoomReset:nil]; };
   _favorites = [[PFavoritesBar alloc] initWithTiles:YES];
   _favorites.onOpen = ^(NSString *url, BOOL newTab) { [browser openFavorite:url newTab:newTab]; };
   _favorites.onRemove = ^(NSString *url) { [browser removeFavorite:url]; };
+  _favorites.onRename = ^(NSString *url, NSString *title) { [browser renameFavorite:url title:title]; };
   [_favorites reload];
   _title = TitleLabel();
   _title.alignment = NSTextAlignmentLeft;
@@ -265,8 +272,8 @@ static CGFloat PanelWidth() { return S(256); }
   _favorites.frame = NSMakeRect(12, listTop, PanelWidth() - 24, favorites);
   if (favorites > 0) listTop += favorites + 10;
   _list.frame = NSMakeRect(8, listTop, PanelWidth() - 16, MAX(h - listTop - 54, 0));
-  _new.frame = NSMakeRect(8, h - 46, PanelWidth() - 56, row);
-  _gear.frame = NSMakeRect(PanelWidth() - 42, h - 44, 30, 30);
+  _new.frame = NSMakeRect(8, h - 46, PanelWidth() - 16, row);
+  _gear.frame = NSMakeRect(PanelWidth() - 74, 5, 30, 30);
   _toggle.frame = _collapsed ? NSMakeRect(84, 5, 30, 30) : NSMakeRect(PanelWidth() - 42, 5, 30, 30);
 
   if (_collapsed) return NSMakeRect(8, 40, w - 16, h - 48);
@@ -286,6 +293,7 @@ static CGFloat PanelWidth() { return S(256); }
   SyncReload(_reload, tab.loading);
   [_bar setURL:tab.url startPage:tab.showsStartPage];
   [_bar setProgress:tab.progress loading:tab.loading];
+  [_bar setZoom:self.browser.zoomBadge];
 }
 
 - (void)tabsChanged:(BOOL)animated {
@@ -337,6 +345,7 @@ static CGFloat PanelWidth() { return S(256); }
 
 @implementation PIslandLayout {
   NSTextField *_title;
+  PIconButton *_gear;
   PProgressLine *_progress;
   PFlippedView *_pillShadow;
   NSVisualEffectView *_pill;
@@ -363,8 +372,10 @@ static CGFloat PillHeight() { return S(46); }
   PBrowser *browser = self.browser;
   _title = TitleLabel();
   _progress = [[PProgressLine alloc] init];
+  _gear = Button(browser, @"gearshape", @"Réglages", @selector(toggleQuickSettings:));
   [self.container addSubview:_title];
   [self.container addSubview:_progress];
+  [self.container addSubview:_gear];
   if (!self.hasPill) return;
 
   _list = [[PTabListView alloc] initWithFrame:NSZeroRect style:PTabStyleDot];
@@ -377,6 +388,7 @@ static CGFloat PillHeight() { return S(46); }
   _bar.onCancel = ^{ [browser focusPage]; };
   _bar.onStar = ^{ [browser toggleFavorite:nil]; };
   _bar.onShield = ^{ [browser toggleBlockerHere:nil]; };
+  _bar.onZoom = ^{ [browser zoomReset:nil]; };
 
   _pillShadow = [[PFlippedView alloc] init];
   _pillShadow.wantsLayer = YES;
@@ -426,6 +438,7 @@ static CGFloat PillHeight() { return S(46); }
   _size = bounds.size;
   CGFloat w = bounds.size.width, h = bounds.size.height;
   _title.frame = NSMakeRect(96, 9, MAX(w - 192, 0), 18);
+  _gear.frame = NSMakeRect(w - 40, 3, 30, 30);
   NSRect card = NSMakeRect(8, Strip(), w - 16, h - Strip() - 8);
   _progress.frame = NSMakeRect(card.origin.x, Strip(), card.size.width, 2);
   if (self.hasPill) [self layoutPill];
@@ -504,6 +517,7 @@ static CGFloat PillHeight() { return S(46); }
   _forward.enabled = tab.canGoForward;
   [_bar setURL:tab.url startPage:tab.showsStartPage];
   [_bar setProgress:tab.progress loading:tab.loading];
+  [_bar setZoom:self.browser.zoomBadge];
   [_progress setProgress:tab.progress loading:tab.loading];
 }
 
@@ -534,6 +548,7 @@ static CGFloat PillHeight() { return S(46); }
 
 - (void)applyTheme:(PTheme *)theme {
   _title.textColor = theme.dim;
+  [_gear applyTheme:theme];
   [_progress applyTheme:theme];
   for (PIconButton *button in @[ _back ?: [NSNull null], _forward ?: [NSNull null], _plus ?: [NSNull null] ]) {
     if ([button isKindOfClass:PIconButton.class]) [button applyTheme:theme];

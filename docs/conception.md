@@ -24,6 +24,7 @@ Rust (`src/`) :
 - `history_page.rs` : page « Historique » (HTML pur, sans script), groupée par jour.
 - `bookmarks.rs` : favoris (`bookmarks.tsv`, 40 au plus, pages http(s) seulement).
 - `downloads.rs` : téléchargements terminés (`downloads.tsv`, 200 au plus). Ne touche jamais aux fichiers.
+- `zoom.rs` : taille par défaut et taille retenue par site (`zoom.default`, `zoom.sites`).
 - `update.rs` : compare la version installée à la dernière publication GitHub, reconstruit l'adresse de
   l'archive.
 - `blocker.rs` : liste embarquée et conversion des listes au format Adblock en règles WebKit.
@@ -39,7 +40,7 @@ Objective-C++ (`src/native/`) :
 - `browser` : fenêtre, onglets, navigation, thème, disposition, session, téléchargements, mises à jour.
 - `layouts` : Classique, Latéral (repliable), Îlot (pilule qui se cache), Zen (palette ⌘K).
 - `favorites`, `find` (⌘F), `downloads` (modèle + panneau ⇧⌘J), `update` (requête réseau).
-- `blocker` (listes et `WKContentRuleList`), `inspector` (panneau), `installer` (mise à jour), `webview`.
+- `quick` (réglages rapides sous la roue), `blocker` (listes et `WKContentRuleList`), `inspector` (panneau), `installer` (mise à jour), `webview`.
 - `favicon` : icône de chaque site (`<link rel=icon>` ou `/favicon.ico`), réduite à 16 pt, gardée dans
   `icons/` (400 fichiers au plus). Téléchargée par une session éphémère, jamais pour un onglet privé.
 - `suggest` : liste sous la barre d'adresse (s'ouvre vers le haut pour la pilule de l'Îlot).
@@ -80,6 +81,10 @@ Objective-C++ (`src/native/`) :
   libéré avec le dernier. Hors session, historique, icônes, favoris, téléchargements enregistrés.
 - **Double-clic sur le haut de la fenêtre** (partie vide) : agrandit ou réduit selon le réglage de macOS,
   comme ailleurs. La barre de titre est recouverte par nos vues, donc la coque s'en charge elle-même.
+- **Zoom** : appliqué à chaque page quand elle s'affiche (`pageZoom`). ⌘+ / ⌘− retiennent le site (jamais
+  depuis un onglet privé) ; une pastille dans la barre le signale et ramène au défaut d'un clic.
+- La barre d'adresse lit la saisie dans l'éditeur à l'appui sur Entrée : laisser le champ terminer sa saisie
+  y remettait l'ancienne adresse avant la lecture.
 - **Favoris** : ⌘D, étoile dans la barre d'adresse, menu, palette. Pastilles sous la barre (Classique),
   tuiles dans le panneau (Latéral). Clic ouvre ; ⌘-clic ou clic molette : nouvel onglet ; clic droit : retirer.
 - **⌘F** : `WKWebView find`, barre flottante ; Entrée / ⇧Entrée, ⌘G / ⇧⌘G, Échap.

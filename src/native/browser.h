@@ -70,6 +70,10 @@
 - (void)zoomIn:(id)sender;
 - (void)zoomOut:(id)sender;
 - (void)zoomReset:(id)sender;
+- (void)stepDefaultZoom:(int)direction;  // zoom de toutes les pages
+@property(nonatomic, readonly) NSInteger zoomBadge;  // zoom de la page s'il n'est pas celui par défaut, sinon 0
+- (void)toggleQuickSettings:(id)sender;  // la roue en haut à droite
+- (void)renameFavorite:(NSString *)url title:(NSString *)title;
 - (void)makeDefaultBrowser:(id)sender;
 - (void)clearHistory:(id)sender;
 - (void)printPage:(id)sender;          // ⌘P

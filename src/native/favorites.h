@@ -10,6 +10,7 @@
 @interface PFavoritesBar : PFlippedView
 @property(nonatomic, copy) void (^onOpen)(NSString *url, BOOL newTab);
 @property(nonatomic, copy) void (^onRemove)(NSString *url);
+@property(nonatomic, copy) void (^onRename)(NSString *url, NSString *title);
 @property(nonatomic, readonly) NSUInteger count;
 - (instancetype)initWithTiles:(BOOL)tiles;
 // Relit la liste (Rust) et reconstruit les pastilles.

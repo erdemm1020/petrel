@@ -5,6 +5,7 @@
 #import "downloads.h"
 #import "find.h"
 #import "inspector.h"
+#import "quick.h"
 #import "installer.h"
 #import "update.h"
 #import "webview.h"
@@ -111,6 +112,7 @@ WKUserScript *PrintScript() {
   PDownloadsPanel *_downloadsPanel;
   PBlocker *_blocker;
   PInspector *_inspector;
+  PQuickSettings *_quick;
   BOOL _installing;  // une mise à jour est en cours
   NSDate *_lastPagePrint;
 }
@@ -206,10 +208,9 @@ WKUserScript *PrintScript() {
   [_window center];
   if (!Headless()) _window.frameAutosaveName = @"PetrelMainWindow";
   __weak PBrowser *weakTitle = self;
-  [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown
+  [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown | NSEventMaskKeyDown
                                         handler:^NSEvent *(NSEvent *event) {
-    // L'événement est consommé : AppKit ne doit pas agrandir une seconde fois.
-    return event.clickCount == 2 && [weakTitle doubleClickedBar:event] ? nil : event;
+    return [weakTitle filterEvent:event];
   }];
 
   _root = [[PRootView alloc] initWithFrame:NSMakeRect(0, 0, 1280, 820)];
@@ -819,12 +820,37 @@ WKUserScript *PrintScript() {
   }
   int result = petrel_bookmark_toggle(url.UTF8String, tab.displayTitle.UTF8String);
   if (result == 1) {
-    [self toast:@"Ajouté aux favoris" symbol:@"star.fill" top:NO action:nil];
+    __weak PBrowser *weakSelf = self;
+    NSString *title = tab.displayTitle;
+    [self toast:@"Ajouté aux favoris · cliquer pour renommer"
+         symbol:@"star.fill"
+            top:NO
+         action:^{ [weakSelf renameFavorite:url title:title]; }];
   } else if (result == 0) {
     [self toast:@"Retiré des favoris" symbol:@"star" top:NO action:nil];
   } else {
     [self toast:@"Impossible d’ajouter cette page" symbol:@"exclamationmark.triangle" top:NO action:nil];
   }
+  [self favoritesDidChange];
+}
+
+- (void)renameFavorite:(NSString *)url title:(NSString *)title {
+  NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 280, 24)];
+  field.stringValue = title ?: @"";
+  field.placeholderString = Display(url);
+  NSAlert *alert = [[NSAlert alloc] init];
+  alert.messageText = @"Renommer le favori";
+  alert.informativeText = url;
+  alert.accessoryView = field;
+  [alert addButtonWithTitle:@"Renommer"];
+  [alert addButtonWithTitle:@"Annuler"];
+  alert.window.initialFirstResponder = field;
+#ifdef PETREL_DEBUG
+  NSString *answer = NSProcessInfo.processInfo.environment[@"PETREL_ANSWER"];  // tests : la saisie
+  if (answer) field.stringValue = answer;
+#endif
+  if (RunAlert(alert) != NSAlertFirstButtonReturn) return;
+  petrel_bookmark_rename(url.UTF8String, field.stringValue.UTF8String);
   [self favoritesDidChange];
 }
 
@@ -883,6 +909,33 @@ WKUserScript *PrintScript() {
        action:nil];
   [self blockerDidChange];
   [tab.web reload];
+}
+
+#pragma mark - Réglages rapides
+
+// Ce que la fenêtre voit avant ses vues. Rend nil quand l'événement est consommé.
+- (NSEvent *)filterEvent:(NSEvent *)event {
+  if (event.window != _window) return event;
+  if (event.type == NSEventTypeKeyDown) {
+    if (!_quick.showing || event.keyCode != 53) return event;  // Échap ferme le panneau
+    [_quick dismiss];
+    return nil;
+  }
+  if (_quick.showing) {  // un clic ailleurs le ferme ; la roue s'en charge elle-même
+    NSView *hit = [_window.contentView.superview hitTest:event.locationInWindow];
+    if (![hit isDescendantOf:_quick] && hit != _quick.anchor) [_quick dismiss];
+  }
+  // Consommé : AppKit ne doit pas agrandir la fenêtre une seconde fois.
+  return event.clickCount == 2 && [self doubleClickedBar:event] ? nil : event;
+}
+
+- (void)toggleQuickSettings:(id)sender {
+  if (_quick.showing) {
+    [_quick dismiss];
+    return;
+  }
+  if (!_quick) _quick = [[PQuickSettings alloc] initWithBrowser:self];
+  [_quick showIn:_root anchor:[sender isKindOfClass:NSView.class] ? sender : nil];
 }
 
 #pragma mark - Double-clic sur la barre
@@ -1032,9 +1085,51 @@ WKUserScript *PrintScript() {
   [_selected.web evaluateJavaScript:@"getSelection().removeAllRanges()" completionHandler:nil];
   [self focusPage];
 }
-- (void)zoomIn:(id)sender { _selected.web.pageZoom = MIN(_selected.web.pageZoom + 0.1, 5.0); }
-- (void)zoomOut:(id)sender { _selected.web.pageZoom = MAX(_selected.web.pageZoom - 0.1, 0.3); }
-- (void)zoomReset:(id)sender { _selected.web.pageZoom = 1.0; }
+- (void)zoomIn:(id)sender { [self stepZoom:1]; }
+- (void)zoomOut:(id)sender { [self stepZoom:-1]; }
+- (void)zoomReset:(id)sender { [self stepZoom:0]; }
+
+// La taille d'une page : celle choisie pour son site, sinon celle de toutes les pages.
+- (void)applyZoom:(PTab *)tab url:(NSURL *)url {
+  if (!tab.web) return;
+  NSInteger percent = tab.isPrivate && tab.zoom ? tab.zoom : petrel_zoom_for(url.absoluteString.UTF8String ?: "");
+  CGFloat zoom = percent / 100.0;
+  if (fabs(tab.web.pageZoom - zoom) > 0.001) tab.web.pageZoom = zoom;
+}
+
+- (void)applyZoomEverywhere {
+  for (PTab *tab in _tabs) [self applyZoom:tab url:tab.web.URL];
+  if (_selected) [_layout tabUpdated:_selected];
+}
+
+// direction : +1, -1, ou 0 pour revenir à la taille de toutes les pages.
+- (void)stepZoom:(int)direction {
+  PTab *tab = _selected;
+  if (!tab.web) return;
+  int current = (int)lround(tab.web.pageZoom * 100);
+  int next = direction ? petrel_zoom_next(current, direction) : petrel_zoom_default();
+  BOOL remembered = !tab.isPrivate && petrel_zoom_remember(tab.web.URL.absoluteString.UTF8String ?: "", next);
+  if (remembered) {
+    [self applyZoomEverywhere];  // les autres onglets du même site suivent
+  } else {
+    if (tab.isPrivate) tab.zoom = direction ? next : 0;
+    tab.web.pageZoom = next / 100.0;
+    [_layout tabUpdated:tab];
+  }
+  [self toast:[NSString stringWithFormat:@"Zoom %d %%", next] symbol:@"plus.magnifyingglass" top:NO action:nil];
+}
+
+- (void)stepDefaultZoom:(int)direction {
+  petrel_zoom_set_default(petrel_zoom_next(petrel_zoom_default(), direction));
+  [self applyZoomEverywhere];
+  [_quick reload];
+}
+
+- (NSInteger)zoomBadge {
+  if (!_selected.web) return 0;
+  NSInteger percent = lround(_selected.web.pageZoom * 100);
+  return percent == petrel_zoom_default() ? 0 : percent;
+}
 
 #pragma mark - Apparence
 
@@ -1071,6 +1166,7 @@ WKUserScript *PrintScript() {
   [_toast applyTheme:_theme];
   [_find applyTheme:_theme];
   [_downloadsPanel applyTheme:_theme];
+  if (_quick.showing) [_quick reload];
   if (_inspector.open) [_inspector applyTheme:_theme];
   [_palette applyTheme:_theme];
   [_overlay themeChanged];
@@ -1316,6 +1412,7 @@ WKUserScript *PrintScript() {
 - (void)webView:(WKWebView *)web didCommitNavigation:(WKNavigation *)navigation {
   [_inspector pageDidCommit:web];
   PTab *tab = [self tabForWebView:web];
+  [self applyZoom:tab url:web.URL];
   if (tab.failedURL && ![web.URL isEqual:tab.failedURL]) tab.failedURL = nil;
 }
 
@@ -1782,18 +1879,34 @@ static void CollectViews(NSView *root, NSString *className, NSMutableArray<NSVie
     [self toggleFavorite:nil];
   } else if ([name isEqualToString:@"quit"]) {
     [NSApp terminate:nil];
-  } else if ([name isEqualToString:@"dblclick"]) {  // dblclick:x,y depuis le haut à gauche
+  } else if ([name isEqualToString:@"dblclick"] || [name isEqualToString:@"click"]) {  // x,y depuis le haut à gauche
     NSArray<NSString *> *xy = [arg componentsSeparatedByString:@","];
     if (xy.count != 2) return;
     NSPoint point = NSMakePoint(xy[0].doubleValue, NSHeight(_window.frame) - xy[1].doubleValue);
+    NSInteger clicks = [name isEqualToString:@"click"] ? 1 : 2;
     for (NSNumber *number in @[ @(NSEventTypeLeftMouseDown), @(NSEventTypeLeftMouseUp) ]) {
       NSEventType type = (NSEventType)number.unsignedIntegerValue;
       [NSApp postEvent:[NSEvent mouseEventWithType:type location:point modifierFlags:0
                                          timestamp:NSProcessInfo.processInfo.systemUptime
                                       windowNumber:_window.windowNumber context:nil eventNumber:0
-                                        clickCount:2 pressure:1]
+                                        clickCount:clicks pressure:1]
                atStart:NO];
     }
+  } else if ([name isEqualToString:@"panel"]) {
+    fprintf(stderr, "panneau=%d\n", _quick.showing);
+  } else if ([name isEqualToString:@"zoom"]) {  // zoom:1, zoom:-1, zoom:0
+    [self stepZoom:arg.intValue];
+  } else if ([name isEqualToString:@"zoomlevel"]) {
+    fprintf(stderr, "zoom=%ld badge=%ld\n", lround(_selected.web.pageZoom * 100), self.zoomBadge);
+  } else if ([name isEqualToString:@"rename"]) {  // rename:adresse (la saisie vient de PETREL_ANSWER)
+    [self renameFavorite:arg title:@""];
+  } else if ([name isEqualToString:@"press"]) {  // press:x,y : appuie sur le bouton à cet endroit
+    NSArray<NSString *> *xy = [arg componentsSeparatedByString:@","];
+    if (xy.count != 2) return;
+    NSView *view = [_window.contentView.superview
+        hitTest:NSMakePoint(xy[0].doubleValue, NSHeight(_window.frame) - xy[1].doubleValue)];
+    if ([view isKindOfClass:NSButton.class]) [(NSButton *)view performClick:nil];
+    fprintf(stderr, "appui=%s panneau=%d\n", view.className.UTF8String, _quick.showing);
   } else if ([name isEqualToString:@"winsize"]) {
     fprintf(stderr, "taille=%.0fx%.0f\n", NSWidth(_window.frame), NSHeight(_window.frame));
   } else if ([name isEqualToString:@"window"]) {

@@ -8,7 +8,7 @@ use std::ptr;
 
 use crate::{
     blocker, bookmarks, downloads, history, history_page, inspector, omnibox, recovery, start_page,
-    store, style, update,
+    store, style, update, zoom,
 };
 
 /// Sites où le bloqueur est désactivé, séparés par des espaces.
@@ -256,6 +256,16 @@ pub extern "C" fn petrel_bookmark_list() -> *mut c_char {
     )
 }
 
+/// Renomme un favori.
+///
+/// # Safety
+/// Chaque pointeur doit être NULL ou une chaîne C terminée par NUL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn petrel_bookmark_rename(url: *const c_char, title: *const c_char) -> c_int {
+    let (url, title) = unsafe { (text(url), text(title)) };
+    c_int::from(bookmarks::global().rename(&url, &title))
+}
+
 /// Déplace un favori à la position `index`. 1 si l'ordre a changé.
 ///
 /// # Safety
@@ -426,6 +436,65 @@ pub unsafe extern "C" fn petrel_blocker_toggle_site(url: *const c_char) -> c_int
             c_int::from(off)
         }
         None => -1,
+    }
+}
+
+const ZOOM_DEFAULT_KEY: &str = "zoom.default";
+const ZOOM_SITES_KEY: &str = "zoom.sites";
+
+fn zoom_setting(key: &str) -> String {
+    store::global().get(key).unwrap_or_default().to_owned()
+}
+
+fn zoom_save(key: &str, value: &str) {
+    if let Err(error) = store::global().set(key, value) {
+        eprintln!("petrel : réglage « {key} » non enregistré : {error}");
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn petrel_zoom_default() -> c_int {
+    c_int::from(zoom::parse(&zoom_setting(ZOOM_DEFAULT_KEY)))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn petrel_zoom_set_default(percent: c_int) {
+    let percent = zoom::parse(&percent.to_string());
+    zoom_save(ZOOM_DEFAULT_KEY, &percent.to_string());
+}
+
+/// Cran suivant ou précédent.
+#[unsafe(no_mangle)]
+pub extern "C" fn petrel_zoom_next(current: c_int, direction: c_int) -> c_int {
+    c_int::from(zoom::next(u16::try_from(current).unwrap_or(100), direction))
+}
+
+/// Taille à appliquer à cette adresse, en pour cent.
+///
+/// # Safety
+/// `url` doit être nul ou une chaîne C valide.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn petrel_zoom_for(url: *const c_char) -> c_int {
+    let url = unsafe { text(url) };
+    let default = zoom::parse(&zoom_setting(ZOOM_DEFAULT_KEY));
+    c_int::from(zoom::for_url(default, &zoom_setting(ZOOM_SITES_KEY), &url))
+}
+
+/// Retient la taille de ce site. Rend 0 si l'adresse n'a pas de site.
+///
+/// # Safety
+/// `url` doit être nul ou une chaîne C valide.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn petrel_zoom_remember(url: *const c_char, percent: c_int) -> c_int {
+    let url = unsafe { text(url) };
+    let default = zoom::parse(&zoom_setting(ZOOM_DEFAULT_KEY));
+    let percent = zoom::parse(&percent.to_string());
+    match zoom::remember(&zoom_setting(ZOOM_SITES_KEY), &url, percent, default) {
+        Some(sites) => {
+            zoom_save(ZOOM_SITES_KEY, &sites);
+            1
+        }
+        None => 0,
     }
 }
 

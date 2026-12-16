@@ -11,7 +11,8 @@ done
 
 app=target/Petrel.app
 rm -rf "$app"
-mkdir -p "$app/Contents/MacOS"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+cp assets/Petrel.icns "$app/Contents/Resources/Petrel.icns"   # redessinée par scripts/icon.swift
 lipo -create -output "$app/Contents/MacOS/petrel" \
   target/aarch64-apple-darwin/release/petrel \
   target/x86_64-apple-darwin/release/petrel
@@ -25,6 +26,7 @@ cat > "$app/Contents/Info.plist" <<EOF
   <key>CFBundleDisplayName</key><string>Petrel</string>
   <key>CFBundleIdentifier</key><string>io.github.erdemm1020.petrel</string>
   <key>CFBundleExecutable</key><string>petrel</string>
+  <key>CFBundleIconFile</key><string>Petrel</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$version</string>
   <key>CFBundleVersion</key><string>$version</string>

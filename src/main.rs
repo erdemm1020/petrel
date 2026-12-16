@@ -11,6 +11,7 @@ mod start_page;
 mod store;
 mod style;
 mod update;
+mod zoom;
 
 use std::process::ExitCode;
 
