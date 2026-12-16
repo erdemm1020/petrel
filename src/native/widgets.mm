@@ -241,8 +241,6 @@ NSTextField *Label(CGFloat size, NSFontWeight weight) {
     _field.cell.scrollable = YES;
     _field.placeholderString = @"Rechercher ou saisir une adresse";
     _field.delegate = self;
-    _field.target = self;
-    _field.action = @selector(submit:);
     __weak PAddressBar *weakSelf = self;
     _field.onFocus = ^{
       dispatch_async(dispatch_get_main_queue(), ^{
@@ -386,19 +384,15 @@ NSTextField *Label(CGFloat size, NSFontWeight weight) {
   }
   if (command == @selector(moveDown:)) return [_suggest moveSelection:1];
   if (command == @selector(moveUp:)) return [_suggest moveSelection:-1];
+  // Lu ici, dans l'éditeur : laisser le champ finir sa saisie remettrait l'ancienne adresse
+  // avant qu'on ait pu lire la nouvelle.
   if (command == @selector(insertNewline:)) {
-    NSString *picked = _suggest.selectedURL;
-    if (!picked) return NO;
+    NSString *entry = _suggest.selectedURL ?: [view.string copy];
     [_suggest hide];
-    if (_onSubmit) _onSubmit(picked);
+    if (_onSubmit) _onSubmit(entry);
     return YES;
   }
   return NO;
-}
-
-- (void)submit:(id)sender {
-  NSString *text = _field.stringValue;
-  if (_onSubmit) _onSubmit(text);
 }
 
 - (BOOL)mouseDownCanMoveWindow {
