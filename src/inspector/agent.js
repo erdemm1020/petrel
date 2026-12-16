@@ -1,11 +1,15 @@
 // Code exécuté dans la page inspectée, dans un monde JavaScript à part : la page ne le voit pas et ne
-// peut pas le modifier. Il ne fait que lire le document et dessiner un cadre de surbrillance.
+// peut pas le modifier. Il lit le document, surligne, et n'y écrit que ce que l'utilisateur demande.
 globalThis.__petrelInspector ||= (() => {
   const nodes = new Map(); // id → nœud
   const ids = new WeakMap(); // nœud → id
+  const hidden = new WeakMap(); // élément masqué → visibilité d'avant
   let next = 1;
   let frame = null;
   let picking = null;
+  let found = [];
+  let query = null;
+  let cursor = 0;
 
   const idOf = (node) => {
     let id = ids.get(node);
@@ -15,6 +19,10 @@ globalThis.__petrelInspector ||= (() => {
       nodes.set(id, node);
     }
     return id;
+  };
+  const element = (id) => {
+    const node = nodes.get(id);
+    return node?.nodeType === 1 && node.isConnected ? node : null;
   };
   const cut = (text, max) => (text.length > max ? text.slice(0, max) + '…' : text);
   const shown = (node) =>
@@ -46,9 +54,9 @@ globalThis.__petrelInspector ||= (() => {
 
   const highlight = (id) => {
     const node = nodes.get(id);
-    const element = node?.nodeType === 1 ? node : node?.parentElement;
-    if (!element?.isConnected) return unhighlight();
-    const box = element.getBoundingClientRect();
+    const target = node?.nodeType === 1 ? node : node?.parentElement;
+    if (!target?.isConnected) return unhighlight();
+    const box = target.getBoundingClientRect();
     if (!frame) {
       frame = document.createElement('petrel-highlight');
       frame.style.cssText =
@@ -83,13 +91,58 @@ globalThis.__petrelInspector ||= (() => {
     return node ? path(node) : null;
   };
 
+  // Les règles des feuilles de style qui visent l'élément, dans l'ordre d'application.
+  const rules = (node) => {
+    const list = [];
+    let unreadable = 0;
+    const matches = (selector) => {
+      try {
+        return node.matches(selector);
+      } catch {
+        return false;
+      }
+    };
+    const visit = (all, context) => {
+      for (const rule of all) {
+        if (list.length >= 100) return;
+        if (rule.styleSheet !== undefined) {
+          read(rule.styleSheet, context);
+        } else if (rule.selectorText !== undefined) {
+          if (matches(rule.selectorText)) {
+            list.push({ selector: cut(rule.selectorText, 300), css: cut(rule.style.cssText, 1000), context });
+          }
+          if (rule.cssRules?.length) visit(rule.cssRules, context);
+        } else if (rule.media !== undefined) {
+          if (matchMedia(rule.media.mediaText).matches) visit(rule.cssRules, `@media ${rule.media.mediaText}`);
+        } else if (rule.cssRules) {
+          const unsupported = rule instanceof CSSSupportsRule && !CSS.supports(rule.conditionText);
+          if (!unsupported) visit(rule.cssRules, context);
+        }
+      }
+    };
+    const read = (sheet, context) => {
+      try {
+        if (sheet && !sheet.disabled) visit(sheet.cssRules, context);
+      } catch {
+        unreadable++; // feuille d'un autre site : le navigateur en interdit la lecture
+      }
+    };
+    const root = node.getRootNode();
+    for (const sheet of [...(root.styleSheets || []), ...(root.adoptedStyleSheets || [])]) read(sheet, '');
+    return { list, unreadable };
+  };
+
   const details = (id) => {
-    const node = nodes.get(id);
-    if (!node || node.nodeType !== 1) return null;
+    const node = element(id);
+    if (!node) return null;
     const style = getComputedStyle(node);
     const box = node.getBoundingClientRect();
     const sides = (name, suffix = '') =>
       ['top', 'right', 'bottom', 'left'].map((s) => parseFloat(style.getPropertyValue(`${name}-${s}${suffix}`)) || 0);
+    const margin = sides('margin');
+    const border = sides('border', '-width');
+    const padding = sides('padding');
+    const round = (value) => Math.round(Math.max(value, 0) * 10) / 10;
     const wanted = [
       'display', 'position', 'width', 'height', 'color', 'background-color', 'background-image',
       'font-family', 'font-size', 'font-weight', 'line-height', 'text-align', 'flex-direction',
@@ -102,17 +155,73 @@ globalThis.__petrelInspector ||= (() => {
       box: {
         x: Math.round(box.x),
         y: Math.round(box.y),
-        width: Math.round(box.width * 10) / 10,
-        height: Math.round(box.height * 10) / 10,
-        margin: sides('margin'),
-        border: sides('border', '-width'),
-        padding: sides('padding'),
+        width: round(box.width),
+        height: round(box.height),
+        content: [
+          round(box.width - border[1] - border[3] - padding[1] - padding[3]),
+          round(box.height - border[0] - border[2] - padding[0] - padding[2]),
+        ],
+        margin,
+        border,
+        padding,
       },
+      rules: rules(node),
       styles: wanted
         .map((p) => [p, cut(style.getPropertyValue(p), 200)])
         .filter(([, v]) => v && !['none', 'normal', 'auto', 'visible', 'static', '1'].includes(v)),
       html: cut(node.outerHTML, 20000),
     };
+  };
+
+  // Un sélecteur CSS qui ne désigne que cet élément.
+  const selector = (id) => {
+    let node = element(id);
+    const parts = [];
+    while (node) {
+      if (node.id && node.getRootNode().querySelectorAll('#' + CSS.escape(node.id)).length === 1) {
+        parts.unshift('#' + CSS.escape(node.id));
+        break;
+      }
+      let part = CSS.escape(node.localName);
+      const siblings = [...(node.parentNode?.children || [])].filter((n) => n.localName === node.localName);
+      if (siblings.length > 1) part += `:nth-of-type(${siblings.indexOf(node) + 1})`;
+      parts.unshift(part);
+      node = node.parentElement;
+    }
+    return parts.join(' > ');
+  };
+
+  const all = function* (node) {
+    yield node;
+    for (const child of childrenOf(node)) yield* all(child);
+  };
+
+  // Sélecteur CSS s'il désigne quelque chose, sinon texte. La même recherche passe au suivant.
+  const search = (text) => {
+    if (text !== query) {
+      query = text;
+      cursor = 0;
+      try {
+        found = [...document.querySelectorAll(text)];
+      } catch {
+        found = [];
+      }
+      if (!found.length) {
+        const needle = text.toLowerCase();
+        found = [...all(document.documentElement)].filter((node) =>
+          node.nodeType === 1
+            ? node.localName.includes(needle) ||
+              [...node.attributes].some((a) => `${a.name}="${a.value}"`.toLowerCase().includes(needle))
+            : node.nodeValue.toLowerCase().includes(needle),
+        );
+      }
+    } else {
+      cursor++;
+    }
+    const live = found.filter((node) => node.isConnected && node !== frame);
+    if (!live.length) return { count: 0, index: 0, chain: null };
+    cursor %= live.length;
+    return { count: live.length, index: cursor + 1, chain: path(live[cursor]) };
   };
 
   const pick = (on) => {
@@ -153,17 +262,67 @@ globalThis.__petrelInspector ||= (() => {
       if (kids.length > 500) list.push({ id: 0, kind: 'comment', text: `${kids.length - 500} de plus`, count: 0 });
       return list;
     },
+    summary: (id) => (nodes.get(id)?.isConnected ? summary(nodes.get(id)) : null),
     details,
     highlight,
     unhighlight,
     at,
     pick,
+    search,
+    selector,
+    html: (id) => element(id)?.outerHTML ?? null,
+
+    // Modifications demandées depuis l'inspecteur.
+    setAttribute: ({ id, name, value }) => {
+      element(id)?.setAttribute(name, value);
+      return true;
+    },
+    setText: ({ id, value }) => {
+      const node = nodes.get(id);
+      if (node?.nodeType === 1) node.textContent = value;
+      else if (node) node.nodeValue = value;
+      return true;
+    },
+    addStyle: ({ id, css }) => {
+      const node = element(id);
+      if (!node) return false;
+      const before = node.style.cssText;
+      node.style.cssText = `${before}${before && !before.trim().endsWith(';') ? ';' : ''} ${css}`;
+      return node.style.cssText !== before;
+    },
+    hide: (id) => {
+      const node = element(id);
+      if (!node) return false;
+      if (hidden.has(node)) {
+        node.style.visibility = hidden.get(node);
+        hidden.delete(node);
+      } else {
+        hidden.set(node, node.style.visibility);
+        node.style.visibility = 'hidden';
+      }
+      return true;
+    },
+    remove: (id) => {
+      const node = nodes.get(id);
+      if (!node || node === document.documentElement) return false;
+      node.remove();
+      return true;
+    },
+    // Marque l'élément que la console appellera $0.
+    mark: (id) => {
+      const node = element(id);
+      // La console ne cherche que dans le document : rien n'est laissé dans un shadow root.
+      if (node?.getRootNode() === document) node.setAttribute('data-petrel-0', '');
+      return true;
+    },
+
     network: () =>
       [...performance.getEntriesByType('navigation'), ...performance.getEntriesByType('resource')]
         .slice(-600)
         .map((e) => ({
           url: cut(e.name, 600),
           type: e.entryType === 'navigation' ? 'document' : e.initiatorType,
+          status: e.responseStatus || 0,
           size: e.transferSize || e.encodedBodySize || 0,
           start: Math.round(e.startTime),
           time: Math.round(e.duration),

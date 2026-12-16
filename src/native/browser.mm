@@ -113,6 +113,7 @@ WKUserScript *PrintScript() {
   PDownloadsPanel *_downloadsPanel;
   PBlocker *_blocker;
   PInspector *_inspector;
+  CGFloat _inspectorHeight;  // 0 : la proportion par défaut
   PQuickSettings *_quick;
   PKeePass *_keepass;
   BOOL _installing;  // une mise à jour est en cours
@@ -237,6 +238,8 @@ WKUserScript *PrintScript() {
   for (NSView *view in @[ _background, _webCard, _chromeHost ]) [_root addSubview:view];
   _inspector = [[PInspector alloc] init];
   _inspector.onClose = ^{ [weakFind closeInspector]; };
+  _inspector.onResize = ^(CGFloat delta, BOOL done) { [weakFind resizeInspector:delta done:done]; };
+  _inspectorHeight = Setting(@"inspector.height").doubleValue;
 
   __weak PBrowser *weakSelf = self;
   _root.onResize = ^{ [weakSelf relayoutAnimated:NO]; };
@@ -994,6 +997,15 @@ WKUserScript *PrintScript() {
   }
 }
 
+// La barre d'outils de l'inspecteur se glisse ; la hauteur choisie est gardée.
+- (void)resizeInspector:(CGFloat)delta done:(BOOL)done {
+  if (!_inspector.open) return;
+  _inspectorHeight = NSHeight(_inspector.view.frame) - delta;
+  [self relayoutAnimated:NO];
+  _inspectorHeight = NSHeight(_inspector.view.frame);  // bornée à la place disponible
+  if (done) SetSetting(@"inspector.height", [NSString stringWithFormat:@"%.0f", _inspectorHeight]);
+}
+
 // Clic droit « Inspecter l'élément » : le point arrive dans le repère de la vue web.
 - (void)inspectWeb:(WKWebView *)web at:(NSPoint)point {
   if (web != _selected.web) return;
@@ -1143,7 +1155,8 @@ WKUserScript *PrintScript() {
     self->_chromeHost.frame = bounds;
     NSRect web = [self->_layout layoutInBounds:bounds];
     if (self->_inspector.open) {  // l'inspecteur prend le bas, la page garde au moins 200 points
-      CGFloat height = MAX(200, MIN(round(web.size.height * 0.45), web.size.height - 208));
+      CGFloat wanted = self->_inspectorHeight > 0 ? self->_inspectorHeight : round(web.size.height * 0.45);
+      CGFloat height = MAX(200, MIN(wanted, web.size.height - 208));
       self->_inspector.view.frame = NSMakeRect(NSMinX(web), NSMaxY(web) - height, web.size.width, height);
       web.size.height -= height + 8;
     }
@@ -1879,6 +1892,8 @@ static void CollectViews(NSView *root, NSString *className, NSMutableArray<NSVie
       [self openInspector];
       [_inspector inspectAt:NSMakePoint(xy[0].doubleValue, xy[1].doubleValue)];
     }
+  } else if ([name isEqualToString:@"inspfile"]) {  // inspfile:scenario.js, joué dans l'inspecteur
+    [_inspector runInInterface:[NSString stringWithContentsOfFile:arg encoding:NSUTF8StringEncoding error:nil]];
   } else if ([name isEqualToString:@"pin"]) {
     [self togglePinCurrent:nil];
   } else if ([name isEqualToString:@"print"]) {

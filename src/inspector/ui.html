@@ -6,20 +6,34 @@
   :root { color-scheme: {{SCHEME}}; --bg: {{BG}}; --fg: {{FG}}; --dim: {{DIM}}; --accent: {{ACCENT}}; --field: {{FIELD}};
           --line: color-mix(in srgb, var(--fg) 12%, transparent); }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
   html, body { height: 100%; margin: 0; }
   body { display: flex; flex-direction: column; background: var(--bg); color: var(--fg);
          font: 12px -apple-system, system-ui, sans-serif; overflow: hidden; cursor: default; }
-  header { display: flex; align-items: center; gap: 4px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
-  button { font: inherit; color: var(--fg); background: none; border: 0; border-radius: 7px; padding: 4px 10px; }
+  header, .bar { display: flex; flex: none; align-items: center; gap: 4px; padding: 6px 8px;
+                 border-bottom: 1px solid var(--line); }
+  header { cursor: ns-resize; user-select: none; -webkit-user-select: none; }
+  .bar { padding: 3px 8px; }
+  button { font: inherit; color: var(--fg); background: none; border: 0; border-radius: 7px; padding: 4px 10px;
+           white-space: nowrap; }
+  .bar button { padding: 2px 8px; }
   button:hover { background: var(--field); }
   button.on { background: var(--accent); color: #fff; }
   .spacer { flex: 1; }
+  input, textarea { font: 11.5px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--fg);
+                    background: var(--field); border: 0; outline: none; }
+  .bar input { flex: 1; min-width: 60px; padding: 3px 8px; border-radius: 6px; }
+  .note { color: var(--dim); white-space: nowrap; }
   main { flex: 1; min-height: 0; display: flex; }
-  main > section { display: none; flex: 1; min-width: 0; }
+  main > section { display: none; flex: 1; min-width: 0; min-height: 0; }
   main > section.on { display: flex; }
-  .mono, #tree, #side, #log, #net td, #input { font: 11.5px ui-monospace, SFMono-Regular, Menlo, monospace; }
-  #tree { flex: 1.6; overflow: auto; padding: 6px 4px; white-space: nowrap; user-select: none; }
-  #side { flex: 1; overflow: auto; padding: 8px 10px; border-left: 1px solid var(--line); user-select: text; }
+  #tree, #side, #log, #net td, #netdetail { font: 11.5px ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+  .column { display: flex; flex-direction: column; flex: 1.5; min-width: 0; }
+  #tree { flex: 1; overflow: auto; padding: 6px 4px; white-space: nowrap; user-select: none;
+          -webkit-user-select: none; outline: none; }
+  #side { flex: 1; min-width: 0; overflow: auto; padding: 8px 10px; border-left: 1px solid var(--line);
+          user-select: text; -webkit-user-select: text; }
   .row { display: flex; align-items: baseline; padding: 1px 4px; border-radius: 4px; }
   .row:hover { background: var(--field); }
   .row.on { background: color-mix(in srgb, var(--accent) 30%, transparent); }
@@ -29,26 +43,59 @@
   .name { color: color-mix(in srgb, var(--accent) 55%, var(--fg)); }
   .value { color: var(--dim); }
   .comment { color: var(--dim); font-style: italic; }
+  input.edit { padding: 0 3px; border: 1px solid var(--accent); border-radius: 3px; min-width: 120px; }
   h4 { margin: 10px 0 4px; font: 600 10px -apple-system, sans-serif; letter-spacing: .06em; color: var(--dim);
        text-transform: uppercase; }
-  h4:first-child { margin-top: 0; }
+  #side button, #netdetail button { font-family: -apple-system, system-ui, sans-serif; }
+  .actions { display: flex; flex-wrap: wrap; gap: 4px; }
+  .actions button { background: var(--field); padding: 2px 8px; font-size: 11px; }
   .pair { white-space: pre-wrap; word-break: break-all; }
+  .swatch { display: inline-block; width: 9px; height: 9px; margin-right: 4px; border: 1px solid var(--line);
+            border-radius: 2px; }
+  .rule { margin: 0 0 6px; white-space: pre-wrap; word-break: break-all; }
+  .boxmodel { display: flex; justify-content: center; margin-top: 8px; text-align: center; font-size: 10px; }
+  .layer { padding: 2px 4px; border: 1px dashed var(--line); border-radius: 4px; }
+  .layer.margin { background: rgba(255, 160, 60, .14); }
+  .layer.border { background: rgba(255, 210, 60, .16); }
+  .layer.padding { background: rgba(90, 200, 120, .16); }
+  .layer .content { padding: 3px 14px; background: rgba(70, 150, 255, .2); border-radius: 3px; }
+  .layer .middle { display: flex; align-items: center; gap: 6px; }
+  .layer .title { color: var(--dim); text-align: left; }
+  #addstyle { width: 100%; padding: 4px 8px; border-radius: 6px; }
+
   #console { flex-direction: column; }
-  #log { flex: 1; overflow: auto; padding: 4px 0; user-select: text; }
-  .line { padding: 3px 10px; border-bottom: 1px solid var(--line); white-space: pre-wrap; word-break: break-word; }
+  #log { flex: 1; min-height: 0; overflow: auto; padding: 4px 0; user-select: text; -webkit-user-select: text; }
+  .line { display: flex; gap: 6px; padding: 3px 10px; border-bottom: 1px solid var(--line); }
+  .line .text { flex: 1; min-width: 0; white-space: pre-wrap; word-break: break-word; }
+  .count { flex: none; align-self: flex-start; min-width: 18px; padding: 0 5px; border-radius: 9px;
+           background: var(--accent); color: #fff; text-align: center; font-size: 10px; }
   .warn { background: rgba(255, 180, 0, .14); }
   .error { background: rgba(255, 70, 70, .14); }
   .input { color: var(--dim); }
-  #input { border: 0; border-top: 1px solid var(--line); background: var(--field); color: var(--fg); padding: 8px 10px;
-           outline: none; }
-  #network { overflow: auto; display: none; }
-  #network.on { display: block; }
-  table { border-collapse: collapse; width: 100%; table-layout: fixed; user-select: text; }
+  .hint { display: flex; gap: 8px; align-items: center; padding: 4px 10px; color: var(--dim);
+          font-family: -apple-system, sans-serif; }
+  #log[data-filter="error"] > :not(.error), #log[data-filter="warn"] > :not(.warn) { display: none; }
+  #input { flex: none; resize: none; border-top: 1px solid var(--line); padding: 8px 10px; max-height: 45%; }
+
+  #network { flex-direction: column; }
+  .split { display: flex; flex: 1; min-height: 0; }
+  .list { flex: 1.3; min-width: 0; overflow: auto; }
+  #netdetail { flex: 1; min-width: 0; overflow: auto; padding: 8px 10px; border-left: 1px solid var(--line);
+               user-select: text; -webkit-user-select: text; }
+  #netdetail pre { margin: 0; white-space: pre-wrap; word-break: break-all; font: inherit; }
+  table { border-collapse: collapse; width: 100%; table-layout: fixed; }
   th { position: sticky; top: 0; background: var(--bg); text-align: left; font-weight: 600; color: var(--dim); }
-  th, td { padding: 3px 10px; border-bottom: 1px solid var(--line); overflow: hidden; white-space: nowrap;
+  th, td { padding: 3px 8px; border-bottom: 1px solid var(--line); overflow: hidden; white-space: nowrap;
            text-overflow: ellipsis; }
-  .num { text-align: right; width: 74px; }
-  .kind { width: 90px; }
+  tbody tr:hover { background: var(--field); }
+  tbody tr.on { background: color-mix(in srgb, var(--accent) 30%, transparent); }
+  tr.failed td { color: #ff6b6b; }
+  .num { text-align: right; width: 68px; }
+  .narrow { width: 60px; }
+  .kind { width: 74px; }
+  .flow { width: 18%; }
+  .bar-track { position: relative; height: 8px; }
+  .bar-fill { position: absolute; top: 0; bottom: 0; border-radius: 2px; background: var(--accent); min-width: 2px; }
 </style>
 <header>
   <button data-tab="elements" class="on">Éléments</button>
@@ -61,235 +108,49 @@
   <button id="close" title="Fermer l’inspecteur">✕</button>
 </header>
 <main>
-  <section id="elements" class="on"><div id="tree"></div><div id="side"></div></section>
-  <section id="console">
-    <div id="log"></div>
-    <input id="input" placeholder="Code JavaScript, puis Entrée" autocomplete="off" spellcheck="false">
+  <section id="elements" class="on">
+    <div class="column">
+      <div class="bar">
+        <input id="search" placeholder="Texte ou sélecteur CSS, puis Entrée" autocomplete="off" spellcheck="false">
+        <span id="searchcount" class="note"></span>
+      </div>
+      <div id="tree" tabindex="0" title="Flèches : se déplacer · H : masquer · ⌫ : supprimer · double-clic : modifier"></div>
+    </div>
+    <div id="side"></div>
   </section>
-  <section id="network"><table>
-    <thead><tr><th class="kind">Type</th><th>Adresse</th><th class="num">Taille</th><th class="num">Durée</th></tr></thead>
-    <tbody id="net"></tbody>
-  </table></section>
+  <section id="console">
+    <div class="bar">
+      <button data-level="all" class="on">Tout</button>
+      <button data-level="error">Erreurs</button>
+      <button data-level="warn">Alertes</button>
+      <span class="spacer"></span>
+      <button id="clear">Effacer</button>
+    </div>
+    <div id="log"></div>
+    <textarea id="input" rows="1" placeholder="JavaScript, puis Entrée (⇧Entrée : ligne) · $0 : élément choisi"
+              autocomplete="off" spellcheck="false"></textarea>
+  </section>
+  <section id="network">
+    <div class="bar">
+      <button data-kind="all" class="on">Tout</button>
+      <button data-kind="fetch">Fetch</button>
+      <button data-kind="script">JS</button>
+      <button data-kind="css">CSS</button>
+      <button data-kind="img">Images</button>
+      <input id="netsearch" placeholder="Filtrer les adresses" autocomplete="off" spellcheck="false">
+      <span id="total" class="note"></span>
+    </div>
+    <div class="split">
+      <div class="list"><table>
+        <thead><tr>
+          <th class="narrow">Statut</th><th class="narrow">Méth.</th><th>Adresse</th><th class="kind">Type</th>
+          <th class="num">Taille</th><th class="num">Durée</th><th class="flow">Chronologie</th>
+        </tr></thead>
+        <tbody id="net"></tbody>
+      </table></div>
+      <div id="netdetail" hidden></div>
+    </div>
+  </section>
 </main>
 <script>
-(() => {
-  'use strict';
-  // Tout ce qui vient de la page est posé par textContent : jamais interprété comme du HTML.
-  const $ = (id) => document.getElementById(id);
-  const el = (tag, className, text) => {
-    const node = document.createElement(tag);
-    if (className) node.className = className;
-    if (text !== undefined) node.textContent = text;
-    return node;
-  };
-  const post = (message) => window.webkit.messageHandlers.petrel.postMessage(message);
-  const waiting = new Map();
-  let request = 0;
-  const ask = (command) =>
-    new Promise((resolve) => {
-      waiting.set(++request, resolve);
-      post({ ...command, req: request });
-    });
-  const agent = (fn, arg) => ask({ cmd: 'agent', fn, arg: arg ?? null });
-
-  let tab = 'elements';
-  let selected = null;
-  const rows = new Map(); // id → { row, kids, open(), item }
-
-  const select = async (id) => {
-    selected?.row.classList.remove('on');
-    selected = rows.get(id) || null;
-    if (!selected) return;
-    selected.row.classList.add('on');
-    selected.row.scrollIntoView({ block: 'nearest' });
-    showDetails(await agent('details', id));
-  };
-
-  const showDetails = (info) => {
-    const side = $('side');
-    side.textContent = '';
-    if (!info) return;
-    const title = (text) => side.append(el('h4', '', text));
-    const pair = (name, value) => {
-      const line = el('div', 'pair');
-      line.append(el('span', 'name', name), el('span', 'value', ': '), el('span', '', value));
-      side.append(line);
-    };
-    const b = info.box;
-    title('Boîte');
-    pair('taille', `${b.width} × ${b.height}`);
-    pair('position', `${b.x}, ${b.y}`);
-    for (const key of ['margin', 'border', 'padding']) {
-      if (b[key].some(Boolean)) pair(key, b[key].join(' '));
-    }
-    if (info.attributes.length) title('Attributs');
-    for (const [name, value] of info.attributes) pair(name, value);
-    title('Styles calculés');
-    for (const [name, value] of info.styles) pair(name, value);
-    title('HTML');
-    side.append(el('div', 'pair', info.html));
-  };
-
-  const addRow = (item, parent) => {
-    const wrap = el('div');
-    const row = el('div', 'row');
-    const twist = el('span', 'twist', item.count ? '▸' : '');
-    const label = el('span');
-    if (item.kind === 'element') {
-      label.append(el('span', 'tag', '<' + item.tag));
-      for (const [name, value] of item.attributes) {
-        label.append(' ', el('span', 'name', name), el('span', 'value', value ? `="${value}"` : ''));
-      }
-      label.append(el('span', 'tag', '>'));
-      if (item.text) label.append(item.text, el('span', 'tag', `</${item.tag}>`));
-    } else {
-      label.className = item.kind === 'comment' ? 'comment' : '';
-      label.textContent = item.kind === 'comment' ? `<!-- ${item.text} -->` : item.text;
-    }
-    const kids = el('div', 'kids');
-    row.append(twist, label);
-    wrap.append(row, kids);
-    parent.append(wrap);
-    let loaded = false;
-    const open = async (want) => {
-      if (!item.count) return;
-      const opening = want ?? twist.textContent === '▸';
-      twist.textContent = opening ? '▾' : '▸';
-      kids.hidden = !opening;
-      if (opening && !loaded) {
-        loaded = true;
-        for (const child of await agent('children', item.id)) addRow(child, kids);
-      }
-    };
-    rows.set(item.id, { row, open, item });
-    twist.onclick = (e) => { e.stopPropagation(); open(); };
-    row.onclick = () => select(item.id);
-    row.ondblclick = () => open();
-    row.onmouseenter = () => agent('highlight', item.id);
-    row.onmouseleave = () => agent('unhighlight');
-    return open;
-  };
-
-  const loadTree = async () => {
-    rows.clear();
-    selected = null;
-    $('tree').textContent = '';
-    $('side').textContent = '';
-    const root = await agent('root');
-    if (!root) return;
-    const open = addRow(root, $('tree'));
-    await open(true);
-    const body = [...rows.values()].find((r) => r.item.tag === 'body');
-    if (body) await body.open(true);
-  };
-
-  const reveal = async (chain) => {
-    if (!chain?.length) return;
-    showTab('elements');
-    for (const id of chain.slice(0, -1)) await rows.get(id)?.open(true);
-    // Un nœud absent (au-delà de la limite) : on montre son plus proche ancêtre.
-    const last = [...chain].reverse().find((id) => rows.has(id));
-    await select(last);
-  };
-
-  const size = (bytes) =>
-    !bytes ? '—' : bytes < 1024 ? `${bytes} o` : bytes < 1048576 ? `${Math.round(bytes / 1024)} Ko` : `${(bytes / 1048576).toFixed(1)} Mo`;
-
-  const loadNetwork = async () => {
-    const list = (await agent('network')) || [];
-    const body = $('net');
-    body.textContent = '';
-    for (const entry of list) {
-      const row = el('tr');
-      const url = el('td', '', entry.url);
-      url.title = entry.url;
-      row.append(
-        el('td', 'kind', entry.type),
-        url,
-        el('td', 'num', size(entry.size)),
-        el('td', 'num', `${entry.time} ms`),
-      );
-      body.append(row);
-    }
-  };
-
-  const log = (level, text) => {
-    const box = $('log');
-    const bottom = box.scrollHeight - box.scrollTop - box.clientHeight < 30;
-    box.append(el('div', 'line ' + level, text));
-    while (box.childElementCount > 1000) box.firstChild.remove();
-    if (bottom) box.scrollTop = box.scrollHeight;
-  };
-
-  const showTab = (name) => {
-    tab = name;
-    for (const button of document.querySelectorAll('[data-tab]')) button.classList.toggle('on', button.dataset.tab === name);
-    for (const section of document.querySelectorAll('main > section')) section.classList.toggle('on', section.id === name);
-    if (name === 'network') loadNetwork();
-    if (name === 'console') $('input').focus();
-  };
-
-  const setPicking = (on) => {
-    $('pick').classList.toggle('on', on);
-    agent('pick', on);
-  };
-
-  for (const button of document.querySelectorAll('[data-tab]')) button.onclick = () => showTab(button.dataset.tab);
-  $('pick').onclick = () => setPicking(!$('pick').classList.contains('on'));
-  $('refresh').onclick = () => (tab === 'network' ? loadNetwork() : loadTree());
-  $('reload').onclick = () => post({ cmd: 'reload' });
-  $('close').onclick = () => post({ cmd: 'close' });
-
-  const history = [];
-  let cursor = 0;
-  $('input').onkeydown = async (event) => {
-    const input = event.target;
-    if (event.key === 'Enter' && input.value.trim()) {
-      const source = input.value;
-      history.push(source);
-      cursor = history.length;
-      input.value = '';
-      log('input', '› ' + source);
-      const result = await ask({ cmd: 'eval', src: source });
-      log(result?.ok ? 'log' : 'error', result?.text ?? 'undefined');
-    } else if (event.key === 'ArrowUp' && cursor > 0) {
-      event.preventDefault();
-      input.value = history[--cursor];
-    } else if (event.key === 'ArrowDown' && cursor < history.length) {
-      input.value = history[++cursor] ?? '';
-    }
-  };
-
-  window.petrel = {
-    reply: (req, value) => {
-      waiting.get(req)?.(value);
-      waiting.delete(req);
-    },
-    console: (level, text) => log(level, text),
-    picked: (chain) => {
-      $('pick').classList.remove('on');
-      reveal(chain);
-    },
-    reveal,
-    // La page a changé : ce qui attendait une réponse n'en aura plus.
-    // Appelé dès que la nouvelle page remplace l'ancienne : ses messages suivent ce repère.
-    committed: () => log('input', '— nouvelle page —'),
-    navigated: () => {
-      waiting.clear();
-      $('pick').classList.remove('on');
-      loadTree();
-      if (tab === 'network') loadNetwork();
-    },
-    reset: () => {
-      waiting.clear();
-      $('log').textContent = '';
-      $('pick').classList.remove('on');
-      loadTree();
-      if (tab === 'network') loadNetwork();
-    },
-    show: showTab,
-  };
-
-  loadTree();
-})();
-</script>
+{{SCRIPT}}</script>

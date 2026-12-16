@@ -74,8 +74,14 @@ Objective-C++ (`src/native/`) :
 - L'agent qui lit le document tourne dans un `WKContentWorld` isolé. La console recopie le monde de la
   page, seulement quand l'inspecteur est ouvert ; la page peut donc y écrire ce qu'elle veut, et tout est
   affiché comme du texte.
-- Limites : pas de débogueur ni de modification des styles ; le réseau vient de l'API Performance (ni
-  statut ni en-têtes, et les requêtes bloquées n'y sont pas).
+- `ui.js` est inséré dans `ui.html` par `inspector.rs` : une seule page, sans rien à charger.
+- L'agent n'écrit dans la page que ce qui est demandé (attribut, texte, style, masquage, suppression).
+  `$0` passe par un attribut posé le temps d'une évaluation, les deux mondes partageant le document.
+- Réseau : les mesures de l'API Performance, complétées par `fetch` et `XMLHttpRequest` que `console.js`
+  enveloppe tant que l'inspecteur est ouvert (méthode, statut, en-têtes, 20 000 caractères de réponse).
+- Limites : pas de débogueur ; statut et contenu seulement pour `fetch` et XHR faits après l'ouverture
+  (recharger pour tout voir) ; les requêtes bloquées n'apparaissent pas ; les feuilles de style d'un
+  autre site sont illisibles.
 
 ## Navigation
 - **Onglet privé (⌘⇧N)** : `WKWebsiteDataStore.nonPersistentDataStore` partagé par les onglets privés,

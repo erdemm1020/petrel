@@ -8,6 +8,8 @@
 @property(nonatomic, readonly) NSView *view;
 @property(nonatomic, readonly) BOOL open;
 @property(nonatomic, copy) void (^onClose)(void);
+// Glissement de la barre d'outils : déplacement vertical en points, puis `done` au relâchement.
+@property(nonatomic, copy) void (^onResize)(CGFloat delta, BOOL done);
 
 - (void)openFor:(WKWebView *)target theme:(PTheme *)theme;
 - (void)follow:(WKWebView *)target;   // l'onglet affiché a changé
