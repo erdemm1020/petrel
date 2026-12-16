@@ -263,6 +263,7 @@ NSTextField *Label(CGFloat size, NSFontWeight weight) {
     [self addSubview:_star];
 
     _key = [PIconButton symbol:@"key" tip:@"Remplir avec KeePassXC (⇧⌘L)" target:self action:@selector(keyClicked:)];
+    _key.image = PKeePass.icon ?: _key.image;  // le logo de KeePassXC plutôt qu'une clé anonyme
     _key.hidden = YES;
     [self addSubview:_key];
 

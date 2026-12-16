@@ -14,7 +14,7 @@ pas de moteur embarqué, donc une application d'environ 3 Mo (Apple Silicon et I
 - **Zoom** : une taille pour toutes les pages, et celle d'un site retenue (⌘+ / ⌘−, ⌘0 pour revenir).
 - **Quatre dispositions** : Classique, Latéral, Îlot, Zen. **Huit thèmes.** Arrondis, densité, animations
   et taille du texte réglables.
-- **Mots de passe** remplis depuis [KeePassXC](https://keepassxc.org), à la demande (clé 🔑 ou ⇧⌘L).
+- **Mots de passe** remplis depuis [KeePassXC](https://keepassxc.org), à la demande (logo KeePassXC dans la barre d'adresse, ou ⇧⌘L).
 - **Navigation privée** (⌘⇧N) : rien sur le disque, ni historique, ni cookies, ni icônes.
 - **Favoris** sous la barre d'adresse, renommables (clic droit), **historique** consultable, **recherche dans la page**,
   **téléchargements** avec progression, **palette de commandes** (⌘K).
@@ -60,7 +60,7 @@ Petrel ne stocke aucun mot de passe : il les demande à ton KeePassXC, sur ton M
 
 1. Dans KeePassXC : Réglages > Intégration aux navigateurs > **Activer l'intégration**.
 2. Ouvre et déverrouille ta base.
-3. Sur une page de connexion, clique la clé dans la barre d'adresse (ou ⇧⌘L). La première fois, KeePassXC
+3. Sur une page de connexion, clique le logo KeePassXC à droite de la barre d'adresse (ou ⇧⌘L). La première fois, KeePassXC
    demande d'autoriser la connexion : donne-lui un nom, par exemple `Petrel`.
 
 Pour enregistrer un nouveau compte : saisis-le dans la page, puis Édition > Enregistrer dans KeePassXC

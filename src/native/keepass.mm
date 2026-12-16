@@ -66,10 +66,21 @@ static NSString *const kRead = @R"JS(
   BOOL _busy;
 }
 
+static NSURL *Application() {
+  static NSURL *url =
+      [NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:@"org.keepassxc.keepassxc"];
+  return url;
+}
+
 + (BOOL)available {
-  static BOOL installed =
-      [NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:@"org.keepassxc.keepassxc"] != nil;
-  return installed || petrel_keepass_socket() != 0;
+  return Application() != nil || petrel_keepass_socket() != 0;
+}
+
++ (NSImage *)icon {
+  if (!Application()) return nil;
+  NSImage *icon = [NSWorkspace.sharedWorkspace iconForFile:Application().path];
+  icon.size = NSMakeSize(17, 17);
+  return icon;
 }
 
 - (instancetype)initWithBrowser:(PBrowser *)browser {
@@ -218,7 +229,7 @@ static NSString *const kRead = @R"JS(
          NSDictionary<NSString *, NSString *> *problems = @{
            @"moved" : @"La page a changé : rien n’est rempli",
            @"none" : @"Aucun champ de connexion visible ici",
-           @"login" : @"Identifiant rempli · reclique la clé à l’écran du mot de passe",
+           @"login" : @"Identifiant rempli · reclique KeePassXC à l’écran du mot de passe",
          };
          NSString *problem = [value isKindOfClass:NSString.class] ? problems[value] : nil;
          if (problem) [weakSelf say:problem symbol:@"key" action:nil];
