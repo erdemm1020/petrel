@@ -30,7 +30,13 @@ fn main() {
     }
     build.compile("petrel_native");
 
-    for framework in ["Cocoa", "WebKit", "QuartzCore", "UniformTypeIdentifiers"] {
+    for framework in [
+        "Cocoa",
+        "WebKit",
+        "QuartzCore",
+        "UniformTypeIdentifiers",
+        "Security",
+    ] {
         println!("cargo:rustc-link-lib=framework={framework}");
     }
 }

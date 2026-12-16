@@ -33,3 +33,8 @@ void PFetchLatestRelease(void (^done)(NSString *json)) {
     [session finishTasksAndInvalidate];
   }] resume];
 }
+
+NSArray<NSString *> *PKnownUpdate(void) {
+  NSArray<NSString *> *known = [(Setting(@"update.available") ?: @"") componentsSeparatedByString:@"\t"];
+  return known.count == 2 && known[1].length && petrel_update_newer(known[0].UTF8String) ? known : nil;
+}

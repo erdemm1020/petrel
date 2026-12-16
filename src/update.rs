@@ -1,8 +1,8 @@
 //! Mises à jour : compare la version installée à la dernière publication GitHub.
 //!
-//! Petrel ne s'installe pas tout seul. Il dit qu'une version plus récente existe, avec son
-//! numéro, et ouvre sa page de publication. Ici, seulement la logique : la requête réseau est
-//! faite par la coque, qui passe la réponse à `evaluate`.
+//! Petrel ne s'installe jamais sans qu'on le demande. Il dit qu'une version plus récente existe et
+//! propose de l'installer. Ici, seulement la logique : les requêtes réseau, la vérification de la
+//! signature et le remplacement de l'application sont faits par la coque.
 
 use std::cmp::Ordering;
 
@@ -10,6 +10,12 @@ use std::cmp::Ordering;
 pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
 pub const LATEST_API: &str = "https://api.github.com/repos/erdemm1020/petrel/releases/latest";
 pub const RELEASES_PAGE: &str = "https://github.com/erdemm1020/petrel/releases";
+
+const DOWNLOADS: &str = "https://github.com/erdemm1020/petrel/releases/download";
+
+/// Clé publique (PEM) qui signe les archives publiées. Vide : pas d'installation automatique,
+/// la mise à jour se fait à la main depuis la page de publication.
+pub const PUBLIC_KEY: &str = include_str!("update-key.pub.pem");
 
 /// Entre deux vérifications automatiques.
 const CHECK_EVERY: u64 = 86_400;
@@ -118,6 +124,27 @@ pub fn evaluate(json: &str, current: &str) -> Outcome {
     }
 }
 
+/// `version` est-elle plus récente que `current` ? Une version illisible ne l'est jamais.
+pub fn is_newer(version: &str, current: &str) -> bool {
+    matches!(
+        (Version::parse(version), Version::parse(current)),
+        (Some(version), Some(current)) if version > current
+    )
+}
+
+/// Adresse de l'archive d'une version (`0.3.0`). La signature est à la même adresse, suivie de
+/// `.sig`. Reconstruite ici : aucune adresse reçue du réseau n'est jamais téléchargée.
+pub fn archive_url(version: &str, base: Option<&str>) -> Option<String> {
+    let plain = version.len() <= 40
+        && version.starts_with(|c: char| c.is_ascii_digit())
+        && version
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
+        && Version::parse(version).is_some();
+    let base = base.unwrap_or(DOWNLOADS);
+    plain.then(|| format!("{base}/v{version}/Petrel-v{version}.zip"))
+}
+
 /// Faut-il vérifier maintenant ? `last` : dernière vérification (secondes), si elle a eu lieu.
 pub fn due(now: u64, last: Option<u64>, auto: bool) -> bool {
     auto && last.is_none_or(|last| last > now || now - last >= CHECK_EVERY)
@@ -136,6 +163,39 @@ mod tests {
             "{{\"url\":\"https://api.github.com/x\",\"html_url\":\"https://evil.example/\",\
 \"tag_name\": \"{tag}\",\"name\":\"Petrel\",\"body\":\"\\\"tag_name\\\": \\\"v9.9.9\\\"\"}}"
         )
+    }
+
+    #[test]
+    fn only_a_strictly_newer_version_is_newer() {
+        assert!(is_newer("0.3.0", "0.2.0"));
+        for not in ["0.2.0", "0.1.0", "", "abc"] {
+            assert!(!is_newer(not, "0.2.0"), "{not:?}");
+        }
+    }
+
+    #[test]
+    fn archive_address_accepts_only_a_plain_version() {
+        assert_eq!(
+            archive_url("0.3.0", None).unwrap(),
+            "https://github.com/erdemm1020/petrel/releases/download/v0.3.0/Petrel-v0.3.0.zip"
+        );
+        for bad in [
+            "v0.3.0",
+            "0.3.0-../..",
+            "0.3.0/x",
+            " 0.3.0",
+            "0.3",
+            "1.0.0?x",
+            "",
+        ] {
+            assert!(archive_url(bad, None).is_none(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_embedded_key_is_never_a_private_one() {
+        assert!(PUBLIC_KEY.is_empty() || PUBLIC_KEY.starts_with("-----BEGIN PUBLIC KEY-----"));
+        assert!(!PUBLIC_KEY.contains("PRIVATE"));
     }
 
     #[test]

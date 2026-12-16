@@ -1,6 +1,8 @@
 #import "overlay.h"
 
+#import "installer.h"
 #import "layouts.h"
+#import "update.h"
 
 using namespace petrel;
 
@@ -836,8 +838,8 @@ static NSArray<NSArray<NSString *> *> *Rows(NSString *raw) {
                  hint:@"Libère la mémoire des onglets que tu n’utilises plus."
               control:sleep content:content width:w theme:theme];
 
-  NSArray<NSString *> *known = [(Setting(@"update.available") ?: @"") componentsSeparatedByString:@"\t"];
-  BOOL available = known.count == 2;
+  NSArray<NSString *> *known = PKnownUpdate();
+  BOOL available = known != nil;
   NSString *version = Own(petrel_version());
   NSString *versionHint = available
       ? [NSString stringWithFormat:@"Version %@. La %@ est disponible.", version, known[0]]
@@ -858,7 +860,7 @@ static NSArray<NSArray<NSString *> *> *Rows(NSString *raw) {
     id target;
   };
   Action actions[] = {
-      {@"Petrel", versionHint, available ? @"Voir" : @"Rechercher", @selector(checkForUpdates:), _browser},
+      {@"Petrel", versionHint, available ? (PCanInstallUpdate() ? @"Installer" : @"Voir") : @"Rechercher", @selector(checkForUpdates:), _browser},
       {@"Tutoriel", @"Revoir la présentation de Petrel.", @"Revoir", @selector(showTutorial:), _browser},
       {@"Navigateur par défaut", @"Ouvre dans Petrel les liens des autres apps.", @"Définir", @selector(makeDefaultBrowser:), _browser},
   };

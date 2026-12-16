@@ -5,6 +5,7 @@
 #import "downloads.h"
 #import "find.h"
 #import "inspector.h"
+#import "installer.h"
 #import "update.h"
 #import "webview.h"
 #import "layouts.h"
@@ -110,6 +111,7 @@ WKUserScript *PrintScript() {
   PDownloadsPanel *_downloadsPanel;
   PBlocker *_blocker;
   PInspector *_inspector;
+  BOOL _installing;  // une mise à jour est en cours
   NSDate *_lastPagePrint;
 }
 
@@ -658,10 +660,12 @@ WKUserScript *PrintScript() {
   if ([parts[0] isEqualToString:@"available"] && parts.count == 3) {
     SetSetting(@"update.available", [NSString stringWithFormat:@"%@\t%@", parts[1], parts[2]]);
     NSURL *page = [NSURL URLWithString:parts[2]];
-    [self toast:[NSString stringWithFormat:@"Petrel %@ est disponible (tu as la %@)", parts[1], version]
+    NSString *latest = parts[1];
+    __weak PBrowser *weakSelf = self;
+    [self toast:[NSString stringWithFormat:@"Petrel %@ est disponible (tu as la %@)", latest, version]
          symbol:@"arrow.down.app"
             top:NO
-         action:^{ if (page) [self openTab:page select:YES]; }];
+         action:^{ if (page) [weakSelf offerUpdate:latest page:page]; }];
   } else if ([parts[0] isEqualToString:@"current"]) {
     SetSetting(@"update.available", @"");
     if (!silent) {
@@ -672,19 +676,71 @@ WKUserScript *PrintScript() {
   }
 }
 
-// Menu « Rechercher des mises à jour… » : s'il y en a une déjà connue, ouvre sa page.
+// Menu « Rechercher des mises à jour… » : s'il y en a une déjà connue, la propose.
 - (void)checkForUpdates:(id)sender {
-  NSArray<NSString *> *known = [(Setting(@"update.available") ?: @"") componentsSeparatedByString:@"\t"];
-  if (known.count == 2 && known[1].length) {
-    NSURL *page = [NSURL URLWithString:known[1]];
-    if (page) {
-      [self openTab:page select:YES];
-      return;
-    }
+  NSArray<NSString *> *known = PKnownUpdate();
+  NSURL *page = known ? [NSURL URLWithString:known[1]] : nil;
+  if (page) {
+    [self offerUpdate:known[0] page:page];
+    return;
   }
   [self toast:@"Recherche de mises à jour…" symbol:@"arrow.triangle.2.circlepath" top:NO action:nil];
   __weak PBrowser *weakSelf = self;
   PFetchLatestRelease(^(NSString *json) { [weakSelf finishUpdateCheck:json silent:NO]; });
+}
+
+- (void)offerUpdate:(NSString *)version page:(NSURL *)page {
+  if (_installing) return;
+  if (!PCanInstallUpdate()) {
+    [self openTab:page select:YES];
+    return;
+  }
+  NSMutableString *detail = [NSMutableString
+      stringWithString:@"Petrel télécharge la version, vérifie sa signature, se remplace puis se relance. "
+                        "Tes onglets reviennent."];
+  if (_downloadCenter.activeCount) [detail appendString:@"\n\nLes téléchargements en cours seront interrompus."];
+  for (PTab *tab in _tabs) {
+    if (!tab.isPrivate) continue;
+    [detail appendString:@"\n\nLes onglets privés seront fermés."];
+    break;
+  }
+  NSAlert *alert = [[NSAlert alloc] init];
+  alert.messageText = [NSString stringWithFormat:@"Installer Petrel %@ ?", version];
+  alert.informativeText = detail;
+  [alert addButtonWithTitle:@"Installer et relancer"];
+  [alert addButtonWithTitle:@"Voir les nouveautés"];
+  [alert addButtonWithTitle:@"Annuler"];
+  NSModalResponse answer = RunAlert(alert);
+  if (answer == NSAlertSecondButtonReturn) [self openTab:page select:YES];
+  if (answer == NSAlertFirstButtonReturn) [self installUpdate:version page:page];
+}
+
+- (void)installUpdate:(NSString *)version page:(NSURL *)page {
+  _installing = YES;
+  [self toast:[NSString stringWithFormat:@"Téléchargement de Petrel %@…", version]
+       symbol:@"arrow.down.circle"
+          top:NO
+       action:nil];
+  __weak PBrowser *weakSelf = self;
+  PInstallUpdate(version, ^(NSString *error) {
+    PBrowser *self = weakSelf;
+    if (!self) return;
+    self->_installing = NO;
+#ifdef PETREL_DEBUG
+    fprintf(stderr, "maj: %s\n", error ? error.UTF8String : "installée");
+#endif
+    if (error) {
+      [self toast:[NSString stringWithFormat:@"Mise à jour impossible : %@", error]
+           symbol:@"exclamationmark.triangle"
+              top:NO
+           action:^{ [weakSelf openTab:page select:YES]; }];
+      return;
+    }
+    SetSetting(@"update.available", @"");
+    if (Headless()) return;  // en test invisible, rien ne doit se rouvrir
+    PRelaunchAfterExit();
+    [NSApp terminate:nil];
+  });
 }
 
 // Au démarrage : au plus une fois par jour, et seulement si le réglage est actif.
@@ -1142,8 +1198,8 @@ WKUserScript *PrintScript() {
   }
   if (action == @selector(reopenClosedTab:)) return _closed.count > 0;
   if (action == @selector(checkForUpdates:)) {
-    NSArray<NSString *> *known = [(Setting(@"update.available") ?: @"") componentsSeparatedByString:@"\t"];
-    item.title = known.count == 2 ? [NSString stringWithFormat:@"Mise à jour disponible : %@…", known[0]]
+    NSArray<NSString *> *known = PKnownUpdate();
+    item.title = known ? [NSString stringWithFormat:@"Mise à jour disponible : %@…", known[0]]
                                   : @"Rechercher des mises à jour…";
     return YES;
   }

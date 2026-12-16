@@ -503,6 +503,36 @@ pub unsafe extern "C" fn petrel_update_check(json: *const c_char) -> *mut c_char
     })
 }
 
+/// 1 si `version` est plus récente que celle-ci.
+///
+/// # Safety
+/// `version` doit être NULL ou une chaîne C terminée par NUL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn petrel_update_newer(version: *const c_char) -> c_int {
+    let version = unsafe { text(version) };
+    c_int::from(update::is_newer(&version, update::CURRENT))
+}
+
+/// Adresse de l'archive d'une version, ou NULL si elle est mal formée. `base` : autre serveur,
+/// pour les tests ; NULL en temps normal.
+///
+/// # Safety
+/// Chaque pointeur doit être NULL ou une chaîne C terminée par NUL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn petrel_update_archive(
+    version: *const c_char,
+    base: *const c_char,
+) -> *mut c_char {
+    let (version, base) = unsafe { (text(version), text(base)) };
+    let base = (!base.is_empty()).then_some(&*base);
+    update::archive_url(&version, base).map_or(std::ptr::null_mut(), give)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn petrel_update_key() -> *mut c_char {
+    give(update::PUBLIC_KEY.to_owned())
+}
+
 /// Faut-il vérifier les mises à jour ? `last` : date de la dernière vérification (secondes), ou
 /// un nombre négatif si elle n'a jamais eu lieu.
 #[unsafe(no_mangle)]
