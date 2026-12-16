@@ -24,6 +24,7 @@ Rust (`src/`) :
 - `history_page.rs` : page « Historique » (HTML pur, sans script), groupée par jour.
 - `bookmarks.rs` : favoris (`bookmarks.tsv`, 40 au plus, pages http(s) seulement).
 - `downloads.rs` : téléchargements terminés (`downloads.tsv`, 200 au plus). Ne touche jamais aux fichiers.
+- `keepass.rs` : client du protocole navigateur de KeePassXC (prise Unix, boîtes NaCl), `json.rs` son JSON.
 - `zoom.rs` : taille par défaut et taille retenue par site (`zoom.default`, `zoom.sites`).
 - `update.rs` : compare la version installée à la dernière publication GitHub, reconstruit l'adresse de
   l'archive.
@@ -40,7 +41,7 @@ Objective-C++ (`src/native/`) :
 - `browser` : fenêtre, onglets, navigation, thème, disposition, session, téléchargements, mises à jour.
 - `layouts` : Classique, Latéral (repliable), Îlot (pilule qui se cache), Zen (palette ⌘K).
 - `favorites`, `find` (⌘F), `downloads` (modèle + panneau ⇧⌘J), `update` (requête réseau).
-- `quick` (réglages rapides sous la roue), `blocker` (listes et `WKContentRuleList`), `inspector` (panneau), `installer` (mise à jour), `webview`.
+- `keepass` (clé de la barre, scripts de remplissage), `quick` (réglages rapides sous la roue), `blocker` (listes et `WKContentRuleList`), `inspector` (panneau), `installer` (mise à jour), `webview`.
 - `favicon` : icône de chaque site (`<link rel=icon>` ou `/favicon.ico`), réduite à 16 pt, gardée dans
   `icons/` (400 fichiers au plus). Téléchargée par une session éphémère, jamais pour un onglet privé.
 - `suggest` : liste sous la barre d'adresse (s'ouvre vers le haut pour la pilule de l'Îlot).
@@ -113,10 +114,19 @@ Objective-C++ (`src/native/`) :
 - Publier : changer `version` dans `Cargo.toml`, puis étiqueter `vX.Y.Z` (le workflow de publication refuse
   une étiquette qui ne correspond pas au `Cargo.toml`).
 
+## Mots de passe
+- **Pas d'extensions** : un moteur d'extensions pour une seule fonction coûterait de la mémoire en
+  permanence. Petrel parle directement à KeePassXC, qui garde les mots de passe.
+- Une connexion par action, fermée ensuite ; aucun script dans les pages tant qu'on n'a rien demandé.
+- Les scripts tournent dans un monde isolé, sur le document principal, et revérifient l'origine au moment
+  de remplir : une page qui change pendant que KeePassXC attend ne reçoit rien.
+- Le chiffrement vient de `crypto_box` (seule dépendance d'exécution), vérifié octet pour octet contre le
+  vecteur de test de libsodium.
+
 ## Limites connues
 - `main.rs` est vu comme un domaine (pas de liste de suffixes publics). `café.fr` part en recherche.
 - Hors navigation privée, tout ce qui se charge entre dans l'historique (recherches Google comprises).
-- Pas d'extensions. Un seul thème et une seule disposition à la fois.
+- Pas d'extensions. Mots de passe : KeePassXC seulement. Un seul thème et une seule disposition à la fois.
 - Application signée « ad hoc », non notarisée.
 - Gestes de souris testés par événements injectés dans les vues, pas par une vraie main.
 

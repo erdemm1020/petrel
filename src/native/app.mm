@@ -114,6 +114,9 @@ constexpr NSEventModifierFlags kCtrlShift = NSEventModifierFlagControl | NSEvent
   AddItem(edit, @"Coller", @selector(paste:), @"v");
   AddItem(edit, @"Tout sélectionner", @selector(selectAll:), @"a");
   [edit addItem:NSMenuItem.separatorItem];
+  AddItem(edit, @"Remplir avec KeePassXC", @selector(fillPassword:), @"l", b, kCmdShift);
+  AddItem(edit, @"Enregistrer dans KeePassXC", @selector(savePassword:), @"", b);
+  [edit addItem:NSMenuItem.separatorItem];
   AddItem(edit, @"Rechercher dans la page", @selector(findInPage:), @"f", b);
   AddItem(edit, @"Résultat suivant", @selector(findNext:), @"g", b);
   AddItem(edit, @"Résultat précédent", @selector(findPrevious:), @"g", b, kCmdShift);

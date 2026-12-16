@@ -1,5 +1,6 @@
 #import "widgets.h"
 
+#import "keepass.h"
 #import "suggest.h"
 
 using namespace petrel;
@@ -221,6 +222,7 @@ NSTextField *Label(CGFloat size, NSFontWeight weight) {
   BOOL _shieldOff;
   NSButton *_zoom;
   NSInteger _zoomPercent;
+  PIconButton *_key;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -260,6 +262,10 @@ NSTextField *Label(CGFloat size, NSFontWeight weight) {
     _star.hidden = YES;
     [self addSubview:_star];
 
+    _key = [PIconButton symbol:@"key" tip:@"Remplir avec KeePassXC (⇧⌘L)" target:self action:@selector(keyClicked:)];
+    _key.hidden = YES;
+    [self addSubview:_key];
+
     _shield = [PIconButton symbol:@"shield.lefthalf.filled" tip:@"Bloqueur actif sur ce site" target:self action:@selector(shieldClicked:)];
     _shield.hidden = YES;
     [self addSubview:_shield];
@@ -286,12 +292,14 @@ NSTextField *Label(CGFloat size, NSFontWeight weight) {
   NSRect b = self.bounds;
   self.layer.cornerRadius = MIN(b.size.height / 2, R(17));
   CGFloat zoomWidth = _zoom.hidden ? 0 : 50;
-  CGFloat starWidth = (_star.hidden ? 0 : 26) + (_shield.hidden ? 0 : 24) + zoomWidth;
+  CGFloat starWidth = (_star.hidden ? 0 : 26) + (_shield.hidden ? 0 : 24) + (_key.hidden ? 0 : 24) + zoomWidth;
   _field.frame = NSMakeRect(16, (b.size.height - 18) / 2, MAX(b.size.width - 32 - starWidth, 10), 18);
   CGFloat starSize = MIN(24, b.size.height - 4);
   _star.frame = NSMakeRect(b.size.width - starSize - 6, (b.size.height - starSize) / 2, starSize, starSize);
   _shield.frame = NSMakeRect(NSMinX(_star.frame) - starSize - 2, _star.frame.origin.y, starSize, starSize);
   CGFloat right = !_shield.hidden ? NSMinX(_shield.frame) : !_star.hidden ? NSMinX(_star.frame) : b.size.width - 8;
+  _key.frame = NSMakeRect(right - starSize - 2, _star.frame.origin.y, starSize, starSize);
+  if (!_key.hidden) right = NSMinX(_key.frame);
   _zoom.frame = NSMakeRect(right - 48, (b.size.height - 20) / 2, 46, 20);
   _zoom.layer.cornerRadius = MIN(10, R(10));
   _progress.frame = NSMakeRect(0, 0, b.size.width, 2);
@@ -347,6 +355,10 @@ NSTextField *Label(CGFloat size, NSFontWeight weight) {
   if (_onZoom) _onZoom();
 }
 
+- (void)keyClicked:(id)sender {
+  if (_onKey) _onKey();
+}
+
 - (void)shieldClicked:(id)sender {
   if (_onShield) _onShield();
 }
@@ -363,7 +375,9 @@ NSTextField *Label(CGFloat size, NSFontWeight weight) {
   _starred = canStar && petrel_bookmark_contains(_full.UTF8String) != 0;
   BOOL shield = canStar && ![Setting(@"blocker.mode") isEqualToString:@"off"];
   _shieldOff = shield && petrel_blocker_site_allowed(_full.UTF8String) != 0;
-  if (_star.hidden == canStar || _shield.hidden == shield) {
+  BOOL key = canStar && PKeePass.available;
+  if (_star.hidden == canStar || _shield.hidden == shield || _key.hidden == key) {
+    _key.hidden = !key;
     _shield.hidden = !shield;
     _star.hidden = !canStar;
     [self setNeedsLayout:YES];

@@ -14,6 +14,7 @@ pas de moteur embarqué, donc une application d'environ 3 Mo (Apple Silicon et I
 - **Zoom** : une taille pour toutes les pages, et celle d'un site retenue (⌘+ / ⌘−, ⌘0 pour revenir).
 - **Quatre dispositions** : Classique, Latéral, Îlot, Zen. **Huit thèmes.** Arrondis, densité, animations
   et taille du texte réglables.
+- **Mots de passe** remplis depuis [KeePassXC](https://keepassxc.org), à la demande (clé 🔑 ou ⇧⌘L).
 - **Navigation privée** (⌘⇧N) : rien sur le disque, ni historique, ni cookies, ni icônes.
 - **Favoris** sous la barre d'adresse, renommables (clic droit), **historique** consultable, **recherche dans la page**,
   **téléchargements** avec progression, **palette de commandes** (⌘K).
@@ -45,6 +46,7 @@ Apple Silicon et Intel, macOS 13 ou plus.
 | ⌘L · ⌘K | adresse · palette de commandes |
 | ⌘F · ⌘G · ⇧⌘G | rechercher dans la page · suivant · précédent |
 | ⌘D · ⌘Y · ⇧⌘J | favori · historique · téléchargements |
+| ⇧⌘L | remplir le mot de passe |
 | ⌘P · ⌥⌘I | imprimer · inspecteur |
 | ⌘1…9 | onglet par numéro |
 | ⌘⌥1…4 · ⌘B | disposition · barre latérale |
@@ -52,10 +54,27 @@ Apple Silicon et Intel, macOS 13 ou plus.
 | ⌘+ · ⌘- · ⌘0 | zoom du site · retour au zoom habituel |
 | ⌘, | réglages |
 
+## Mots de passe avec KeePassXC
+
+Petrel ne stocke aucun mot de passe : il les demande à ton KeePassXC, sur ton Mac.
+
+1. Dans KeePassXC : Réglages > Intégration aux navigateurs > **Activer l'intégration**.
+2. Ouvre et déverrouille ta base.
+3. Sur une page de connexion, clique la clé dans la barre d'adresse (ou ⇧⌘L). La première fois, KeePassXC
+   demande d'autoriser la connexion : donne-lui un nom, par exemple `Petrel`.
+
+Pour enregistrer un nouveau compte : saisis-le dans la page, puis Édition > Enregistrer dans KeePassXC
+**avant** de valider le formulaire.
+
+Rien n'est rempli sans ton clic, seuls les champs visibles de la page principale le sont, et une page en
+`http` demande confirmation. Les cadres intégrés d'un autre site ne sont pas remplis. Le code à usage
+unique (TOTP) et les clés d'accès ne sont pas pris en charge.
+
 ## Données et vie privée
 
 Tout est dans `~/Library/Application Support/Petrel` : réglages, session, historique, favoris, liste des
-téléchargements, icônes des sites. Rien n'est envoyé ailleurs.
+téléchargements, icônes des sites. Rien n'est envoyé ailleurs. Avec KeePassXC, `keepass.tsv` garde la clé
+publique qui identifie Petrel auprès de ta base : aucun mot de passe.
 
 De son propre chef, Petrel ne fait que deux sortes de requêtes, et chacune se désactive :
 

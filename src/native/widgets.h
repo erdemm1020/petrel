@@ -36,6 +36,7 @@
 @property(nonatomic, copy) void (^onCancel)(void);
 @property(nonatomic, copy) void (^onStar)(void);  // clic sur l'étoile des favoris
 @property(nonatomic, copy) void (^onZoom)(void);  // clic sur la pastille de zoom
+@property(nonatomic, copy) void (^onKey)(void);   // clic sur la clé des mots de passe
 @property(nonatomic, copy) void (^onShield)(void);  // clic sur le bouclier du bloqueur
 @property(nonatomic, readonly) BOOL editing;
 - (void)setURL:(NSURL *)url startPage:(BOOL)startPage;

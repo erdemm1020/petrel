@@ -5,6 +5,8 @@ mod ffi;
 mod history;
 mod history_page;
 mod inspector;
+mod json;
+mod keepass;
 mod omnibox;
 mod recovery;
 mod start_page;

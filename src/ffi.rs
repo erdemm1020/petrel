@@ -7,8 +7,8 @@ use std::ffi::{CStr, CString, c_char, c_int};
 use std::ptr;
 
 use crate::{
-    blocker, bookmarks, downloads, history, history_page, inspector, omnibox, recovery, start_page,
-    store, style, update, zoom,
+    blocker, bookmarks, downloads, history, history_page, inspector, json, keepass, omnibox,
+    recovery, start_page, store, style, update, zoom,
 };
 
 /// Sites où le bloqueur est désactivé, séparés par des espaces.
@@ -38,6 +38,83 @@ unsafe fn text<'a>(ptr: *const c_char) -> Cow<'a, str> {
 
 fn give(value: String) -> *mut c_char {
     CString::new(value).map_or(ptr::null_mut(), CString::into_raw)
+}
+
+fn keepass_error(error: &keepass::Error) -> String {
+    format!(r#"{{"error":{}}}"#, json::quote(&error.to_string()))
+}
+
+fn keepass_logins_reply(found: Result<Vec<keepass::Login>, keepass::Error>) -> String {
+    match found {
+        Ok(logins) => {
+            let entries: Vec<String> = logins
+                .iter()
+                .map(|entry| {
+                    format!(
+                        r#"{{"name":{},"login":{},"password":{}}}"#,
+                        json::quote(&entry.name),
+                        json::quote(&entry.login),
+                        json::quote(&entry.password)
+                    )
+                })
+                .collect();
+            format!(r#"{{"entries":[{}]}}"#, entries.join(","))
+        }
+        Err(error) => keepass_error(&error),
+    }
+}
+
+fn keepass_save_reply(saved: Result<keepass::Saved, keepass::Error>) -> String {
+    match saved {
+        Ok(keepass::Saved::Added) => r#"{"saved":"added"}"#.to_owned(),
+        Ok(keepass::Saved::Updated) => r#"{"saved":"updated"}"#.to_owned(),
+        Err(error) => keepass_error(&error),
+    }
+}
+
+/// Clés d'association auprès des bases KeePassXC.
+fn keepass_keys() -> std::path::PathBuf {
+    store::data_dir().join("keepass.tsv")
+}
+
+/// KeePassXC écoute-t-il ? (La prise peut survivre à sa fermeture.)
+#[unsafe(no_mangle)]
+pub extern "C" fn petrel_keepass_socket() -> c_int {
+    c_int::from(keepass::default_socket().exists())
+}
+
+/// Identifiants de KeePassXC pour `url`, en JSON. Bloque : jamais sur le fil principal.
+///
+/// # Safety
+/// `url` doit être NULL ou une chaîne C terminée par NUL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn petrel_keepass_logins(url: *const c_char) -> *mut c_char {
+    let url = unsafe { text(url) };
+    give(keepass_logins_reply(keepass::logins(
+        &keepass::default_socket(),
+        &keepass_keys(),
+        &url,
+    )))
+}
+
+/// Enregistre un identifiant dans KeePassXC. Bloque : jamais sur le fil principal.
+///
+/// # Safety
+/// Les pointeurs doivent être NULL ou des chaînes C terminées par NUL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn petrel_keepass_save(
+    url: *const c_char,
+    login: *const c_char,
+    password: *const c_char,
+) -> *mut c_char {
+    let (url, login, password) = unsafe { (text(url), text(login), text(password)) };
+    give(keepass_save_reply(keepass::save(
+        &keepass::default_socket(),
+        &keepass_keys(),
+        &url,
+        &login,
+        &password,
+    )))
 }
 
 /// Résout une saisie de la barre d'adresse en URL.
@@ -915,6 +992,29 @@ mod tests {
         assert_eq!(
             petrel_update_due(i64::try_from(history::now()).unwrap(), 1),
             0
+        );
+    }
+
+    #[test]
+    fn keepass_answers_are_json_the_window_can_read() {
+        let login = keepass::Login {
+            name: "Fiche".into(),
+            login: "a\"b".into(),
+            password: "p\\q}".into(),
+            uuid: "u".into(),
+        };
+        assert_eq!(
+            keepass_logins_reply(Ok(vec![login])),
+            r#"{"entries":[{"name":"Fiche","login":"a\"b","password":"p\\q}"}]}"#
+        );
+        assert_eq!(keepass_logins_reply(Ok(vec![])), r#"{"entries":[]}"#);
+        assert_eq!(
+            keepass_save_reply(Ok(keepass::Saved::Updated)),
+            r#"{"saved":"updated"}"#
+        );
+        assert_eq!(
+            keepass_save_reply(Err(keepass::Error::Locked)),
+            r#"{"error":"Déverrouille KeePassXC, puis recommence"}"#
         );
     }
 

@@ -206,6 +206,8 @@ BOOL Matches(NSString *haystack, NSString *query) {
   add(@"Ajouter ou retirer des favoris", @"⌘D", @"star", ^{ [browser toggleFavorite:nil]; });
   add(@"Rechercher dans la page", @"⌘F", @"text.magnifyingglass", ^{ [browser findInPage:nil]; });
   add(@"Rouvrir l’onglet fermé", @"⌘⇧T", @"arrow.uturn.backward", ^{ [browser reopenClosedTab:nil]; });
+  add(@"Remplir le mot de passe (KeePassXC)", @"⇧⌘L", @"key", ^{ [browser fillPassword:nil]; });
+  add(@"Enregistrer le mot de passe dans KeePassXC", @"KeePassXC", @"key.fill", ^{ [browser savePassword:nil]; });
   add(@"Réglages", @"⌘,", @"gearshape", ^{ [browser showSettings:nil]; });
   for (NSDictionary *layout in PLayout.catalog) {
     NSString *identifier = layout[@"id"];

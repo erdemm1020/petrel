@@ -22,6 +22,10 @@ void petrel_bookmark_remove(const char *url);
 char *petrel_bookmark_list(void);
 int petrel_bookmark_move(const char *url, int index);
 int petrel_bookmark_rename(const char *url, const char *title);
+// Mots de passe KeePassXC (réponses en JSON ; les deux appels bloquent).
+int petrel_keepass_socket(void);
+char *petrel_keepass_logins(const char *url);
+char *petrel_keepass_save(const char *url, const char *login, const char *password);
 int petrel_zoom_default(void);
 void petrel_zoom_set_default(int percent);
 int petrel_zoom_next(int current, int direction);

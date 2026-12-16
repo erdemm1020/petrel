@@ -6,6 +6,7 @@
 #import "find.h"
 #import "inspector.h"
 #import "quick.h"
+#import "keepass.h"
 #import "installer.h"
 #import "update.h"
 #import "webview.h"
@@ -113,6 +114,7 @@ WKUserScript *PrintScript() {
   PBlocker *_blocker;
   PInspector *_inspector;
   PQuickSettings *_quick;
+  PKeePass *_keepass;
   BOOL _installing;  // une mise à jour est en cours
   NSDate *_lastPagePrint;
 }
@@ -1254,6 +1256,21 @@ WKUserScript *PrintScript() {
 
 - (void)toggleSidebar:(id)sender { [_layout toggleSidebar]; }
 
+#pragma mark - Mots de passe
+
+- (PKeePass *)keepass {
+  if (!_keepass) _keepass = [[PKeePass alloc] initWithBrowser:self];
+  return _keepass;
+}
+
+- (void)fillPassword:(id)sender {
+  if (!_selected.showsStartPage) [self.keepass fill:_selected.web];
+}
+
+- (void)savePassword:(id)sender {
+  if (!_selected.showsStartPage) [self.keepass save:_selected.web];
+}
+
 - (void)toast:(NSString *)text symbol:(NSString *)symbol top:(BOOL)top action:(void (^)(void))action {
   [_toast applyTheme:_theme];
   [_toast presentText:text symbol:symbol inView:_root top:top action:action];
@@ -1326,6 +1343,9 @@ WKUserScript *PrintScript() {
     BOOL off = page && petrel_blocker_site_allowed(_selected.url.absoluteString.UTF8String);
     item.state = page && !off ? NSControlStateValueOn : NSControlStateValueOff;
     return page;
+  }
+  if (action == @selector(fillPassword:) || action == @selector(savePassword:)) {
+    return _selected.web && !_selected.showsStartPage && IsHTTP(_selected.url);
   }
   if (action == @selector(reopenClosedTab:)) return _closed.count > 0;
   if (action == @selector(checkForUpdates:)) {
@@ -1875,6 +1895,10 @@ static void CollectViews(NSView *root, NSString *className, NSMutableArray<NSVie
     [self webViewWebContentProcessDidTerminate:_selected.web];
   } else if ([name isEqualToString:@"update"]) {
     [self checkForUpdates:nil];
+  } else if ([name isEqualToString:@"fill"]) {
+    [self fillPassword:nil];
+  } else if ([name isEqualToString:@"savepw"]) {
+    [self savePassword:nil];
   } else if ([name isEqualToString:@"fav"]) {
     [self toggleFavorite:nil];
   } else if ([name isEqualToString:@"quit"]) {

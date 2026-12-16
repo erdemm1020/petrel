@@ -73,6 +73,8 @@
 - (void)stepDefaultZoom:(int)direction;  // zoom de toutes les pages
 @property(nonatomic, readonly) NSInteger zoomBadge;  // zoom de la page s'il n'est pas celui par défaut, sinon 0
 - (void)toggleQuickSettings:(id)sender;  // la roue en haut à droite
+- (void)fillPassword:(id)sender;  // ⇧⌘L : depuis KeePassXC
+- (void)savePassword:(id)sender;  // la saisie de la page, vers KeePassXC
 - (void)renameFavorite:(NSString *)url title:(NSString *)title;
 - (void)makeDefaultBrowser:(id)sender;
 - (void)clearHistory:(id)sender;
