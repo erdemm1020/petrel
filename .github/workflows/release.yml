@@ -28,6 +28,7 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal
           rustup default stable
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
 
       - uses: Swatinem/rust-cache@v2
 
@@ -43,12 +44,25 @@ jobs:
           ditto -c -k --keepParent target/Petrel.app "$zip"
           shasum -a 256 "$zip" > "$zip.sha256"
 
+      # Seulement quand une clé publique est embarquée : sans signature valide, l'application
+      # refuserait la mise à jour, donc la publication échoue plutôt que de sortir sans.
+      - name: Signature
+        env:
+          SIGNING_KEY: ${{ secrets.PETREL_SIGNING_KEY }}
+        run: |
+          [ -s src/update-key.pub.pem ] || exit 0
+          zip="Petrel-${GITHUB_REF_NAME}.zip"
+          key="$RUNNER_TEMP/signing-key.pem"
+          trap 'rm -f "$key"' EXIT
+          (umask 077; printf '%s\n' "$SIGNING_KEY" > "$key")
+          openssl dgst -sha256 -sign "$key" -out "$zip.sig" "$zip"
+          openssl dgst -sha256 -verify src/update-key.pub.pem -signature "$zip.sig" "$zip"
+
       - name: Publication
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           flags=""
           case "$GITHUB_REF_NAME" in *-*) flags="--prerelease" ;; esac
-          gh release create "$GITHUB_REF_NAME" \
-            "Petrel-${GITHUB_REF_NAME}.zip" "Petrel-${GITHUB_REF_NAME}.zip.sha256" \
+          gh release create "$GITHUB_REF_NAME" Petrel-"${GITHUB_REF_NAME}".zip* \
             --title "Petrel ${GITHUB_REF_NAME#v}" --generate-notes $flags

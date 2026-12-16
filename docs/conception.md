@@ -5,7 +5,7 @@ Navigateur macOS le plus léger possible, cœur Rust, coque Objective-C++. Rendu
 système. Moteur de recherche : Google. Interface épurée, animée, thémable.
 
 ## Non-buts
-Moteur de rendu maison, extensions, synchronisation, mises à jour installées automatiquement.
+Moteur de rendu maison, extensions, synchronisation, mises à jour installées sans demander.
 
 ## Approches considérées
 - **WKWebView (retenue)** : WebKit du système, aucun moteur embarqué.
@@ -24,7 +24,10 @@ Rust (`src/`) :
 - `history_page.rs` : page « Historique » (HTML pur, sans script), groupée par jour.
 - `bookmarks.rs` : favoris (`bookmarks.tsv`, 40 au plus, pages http(s) seulement).
 - `downloads.rs` : téléchargements terminés (`downloads.tsv`, 200 au plus). Ne touche jamais aux fichiers.
-- `update.rs` : compare la version installée à la dernière publication GitHub.
+- `update.rs` : compare la version installée à la dernière publication GitHub, reconstruit l'adresse de
+  l'archive.
+- `blocker.rs` : liste embarquée et conversion des listes au format Adblock en règles WebKit.
+- `inspector.rs` + `inspector/` : interface de l'inspecteur et scripts placés dans la page.
 - `recovery.rs` : détecte un arrêt brutal (drapeau `running`, compteur `crashes`).
 - `style.rs` : réglages d'apparence (arrondis, densité, animations, texte). Chaque réglage est une liste
   de choix avec un coefficient ; la coque multiplie ses valeurs de base (`R()` rayons, `S()` tailles,
@@ -36,6 +39,7 @@ Objective-C++ (`src/native/`) :
 - `browser` : fenêtre, onglets, navigation, thème, disposition, session, téléchargements, mises à jour.
 - `layouts` : Classique, Latéral (repliable), Îlot (pilule qui se cache), Zen (palette ⌘K).
 - `favorites`, `find` (⌘F), `downloads` (modèle + panneau ⇧⌘J), `update` (requête réseau).
+- `blocker` (listes et `WKContentRuleList`), `inspector` (panneau), `installer` (mise à jour), `webview`.
 - `favicon` : icône de chaque site (`<link rel=icon>` ou `/favicon.ico`), réduite à 16 pt, gardée dans
   `icons/` (400 fichiers au plus). Téléchargée par une session éphémère, jamais pour un onglet privé.
 - `suggest` : liste sous la barre d'adresse (s'ouvre vers le haut pour la pilule de l'Îlot).
@@ -53,7 +57,23 @@ Objective-C++ (`src/native/`) :
   sont plafonnés à leur demi-hauteur (CALayer ne le fait pas : sinon les boutons prennent une forme de feuille).
 - Mouvement : durée nulle si « Réduire les animations » est actif.
 - Les builds de débogage lisent `PETREL_SCRIPT` (`2=layout:zen;4=palette:rust`) pour piloter l'app, et
-  `PETREL_UPDATE_URL` pour tester la vérification de mise à jour contre un serveur local.
+  `PETREL_UPDATE_URL`, `PETREL_UPDATE_BASE` et `PETREL_UPDATE_KEY` pour tester la mise à jour contre un
+  serveur local. `PETREL_HEADLESS=1` : aucune fenêtre, pas d'icône dans le Dock (tests).
+
+## Bloqueur
+- Trois modes (`blocker.mode`) : `full` (défaut, listes téléchargées + embarquée), `light` (embarquée),
+  `off`. Exceptions par site dans `blocker.allow`.
+- Règles compilées par `WKContentRuleListStore` (`rules/`) : c'est WebKit qui filtre, sans script.
+- Les masquages génériques vont dans une liste à part : `ignore-previous-rules` n'agit que dans sa liste.
+  Ils visent `^https?:` car WebKit n'applique pas les exceptions à une règle au filtre universel.
+
+## Inspecteur
+- Panneau sous la page : une seconde WebView à magasin éphémère, avec notre HTML (CSP sans réseau).
+- L'agent qui lit le document tourne dans un `WKContentWorld` isolé. La console recopie le monde de la
+  page, seulement quand l'inspecteur est ouvert ; la page peut donc y écrire ce qu'elle veut, et tout est
+  affiché comme du texte.
+- Limites : pas de débogueur ni de modification des styles ; le réseau vient de l'API Performance (ni
+  statut ni en-têtes, et les requêtes bloquées n'y sont pas).
 
 ## Navigation
 - **Onglet privé (⌘⇧N)** : `WKWebsiteDataStore.nonPersistentDataStore` partagé par les onglets privés,
@@ -77,8 +97,11 @@ Objective-C++ (`src/native/`) :
 - Au lancement, au plus une fois par 24 h (réglage `update.auto`, actif par défaut), la coque demande
   `releases/latest` à l'API GitHub (nom d'application et version seulement, session éphémère). `update.rs`
   compare numériquement (`0.10.0 > 0.9.9`, une préversion précède la version finale).
-- L'adresse de la page est reconstruite depuis l'étiquette, jamais lue dans la réponse. Rien n'est installé :
-  Petrel annonce « Petrel X est disponible », garde `update.available`, et ouvre la page de la publication.
+- Les adresses (page et archive) sont reconstruites depuis l'étiquette, jamais lues dans la réponse.
+- Installation, sur demande seulement : archive et signature téléchargées, signature ECDSA P-256 vérifiée
+  avec la clé embarquée, identifiant et version du paquet contrôlés (une ancienne archive ne passe pas pour
+  une nouvelle), `codesign --verify`, puis remplacement d'un bloc et relance. Sans clé, sans paquet `.app` ou
+  dans un dossier non modifiable (application lancée depuis les Téléchargements) : la page de publication.
 - Menu Petrel > « Rechercher des mises à jour… » (devient « Mise à jour disponible : X… »).
 - Publier : changer `version` dans `Cargo.toml`, puis étiqueter `vX.Y.Z` (le workflow de publication refuse
   une étiquette qui ne correspond pas au `Cargo.toml`).
@@ -87,10 +110,9 @@ Objective-C++ (`src/native/`) :
 - `main.rs` est vu comme un domaine (pas de liste de suffixes publics). `café.fr` part en recherche.
 - Hors navigation privée, tout ce qui se charge entre dans l'historique (recherches Google comprises).
 - Pas d'extensions. Un seul thème et une seule disposition à la fois.
-- Application signée « ad hoc », non notarisée ; Apple Silicon seulement (la CI construit en arm64).
+- Application signée « ad hoc », non notarisée.
 - Gestes de souris testés par événements injectés dans les vues, pas par une vraie main.
 
 ## Suite proposée
-1. Onglets épinglés.
-2. Bloqueur de contenu (`WKContentRuleList` compilée depuis Rust).
-3. Plusieurs moteurs de recherche. Mode lecture. Build universel (Intel + Apple Silicon).
+1. Plusieurs moteurs de recherche.
+2. Mode lecture.

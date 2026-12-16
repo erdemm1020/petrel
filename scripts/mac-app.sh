@@ -1,16 +1,20 @@
 #!/bin/sh
-# Construit target/Petrel.app (release, signature ad hoc).
+# Construit target/Petrel.app (release universelle : Apple silicon et Intel, signature ad hoc).
 set -eu
 
 cd "$(dirname "$0")/.."
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 
-cargo build --release
+for target in aarch64-apple-darwin x86_64-apple-darwin; do
+  cargo build --release --target "$target"
+done
 
 app=target/Petrel.app
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS"
-cp target/release/petrel "$app/Contents/MacOS/petrel"
+lipo -create -output "$app/Contents/MacOS/petrel" \
+  target/aarch64-apple-darwin/release/petrel \
+  target/x86_64-apple-darwin/release/petrel
 
 cat > "$app/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>

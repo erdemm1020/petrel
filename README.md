@@ -1,9 +1,13 @@
 # Petrel
 
 Un navigateur macOS minimal. Cœur en Rust, coque en Objective-C++, rendu par le WebKit du système :
-pas de moteur embarqué, donc une application de moins d'un mégaoctet et peu de mémoire.
+pas de moteur embarqué, donc une application d'environ 2 Mo (Apple Silicon et Intel) et peu de mémoire.
 
-- **Onglets** qui s'endorment quand on ne s'en sert plus (déchargés après 10 minutes par défaut).
+- **Onglets** qui s'endorment quand on ne s'en sert plus (déchargés après 10 minutes par défaut), et
+  **onglets épinglés**.
+- **Bloqueur de publicités et de pisteurs**, désactivable site par site.
+- **Inspecteur** intégré (⌥⌘I ou clic droit) : éléments, console, réseau.
+- **Impression** (⌘P).
 - **Quatre dispositions** : Classique, Latéral, Îlot, Zen. **Huit thèmes.** Arrondis, densité, animations
   et taille du texte réglables.
 - **Navigation privée** (⌘⇧N) : rien sur le disque, ni historique, ni cookies, ni icônes.
@@ -11,7 +15,7 @@ pas de moteur embarqué, donc une application de moins d'un mégaoctet et peu de
   **téléchargements** avec progression, **palette de commandes** (⌘K).
 - **Glisser-déposer** pour réordonner les onglets et les favoris.
 - **Reprise après plantage** : la session revient, sans recharger en boucle une page fautive.
-- **Mises à jour** annoncées avec leur numéro de version (rien ne s'installe sans toi).
+- **Mises à jour** annoncées avec leur numéro de version (rien ne s'installe sans ton accord).
 
 ## Installer
 
@@ -25,7 +29,7 @@ l'application puis **Ouvrir**, ou dans un terminal :
 xattr -dr com.apple.quarantine /Applications/Petrel.app
 ```
 
-Apple Silicon, macOS 13 ou plus.
+Apple Silicon et Intel, macOS 13 ou plus.
 
 ## Raccourcis
 
@@ -35,6 +39,7 @@ Apple Silicon, macOS 13 ou plus.
 | ⌘L · ⌘K | adresse · palette de commandes |
 | ⌘F · ⌘G · ⇧⌘G | rechercher dans la page · suivant · précédent |
 | ⌘D · ⌘Y · ⇧⌘J | favori · historique · téléchargements |
+| ⌘P · ⌥⌘I | imprimer · inspecteur |
 | ⌘1…9 | onglet par numéro |
 | ⌘⌥1…4 · ⌘B | disposition · barre latérale |
 | ⌘R · ⌘[ · ⌘] | recharger · précédent · suivant |
@@ -46,18 +51,25 @@ Apple Silicon, macOS 13 ou plus.
 Tout est dans `~/Library/Application Support/Petrel` : réglages, session, historique, favoris, liste des
 téléchargements, icônes des sites. Rien n'est envoyé ailleurs.
 
-Une seule requête sort de Petrel de son propre chef : la **vérification des mises à jour**. Elle demande la
-dernière publication à l'API de GitHub, au plus une fois par jour, en envoyant seulement `Petrel/<version>`.
-Elle se désactive dans Réglages > Général, ou à la main dans le menu Petrel > Rechercher des mises à jour…
+De son propre chef, Petrel ne fait que deux sortes de requêtes, et chacune se désactive :
+
+- **Vérification des mises à jour** : la dernière publication, demandée à l'API de GitHub au plus une fois
+  par jour, avec seulement `Petrel/<version>`. Réglages > Général.
+- **Listes du bloqueur** : en mode « Complet » (par défaut), EasyList, EasyPrivacy et la liste française,
+  téléchargées depuis `easylist.to` et `easylist-downloads.adblockplus.org`, rafraîchies après 4 jours.
+  En mode « Léger », seule la liste embarquée sert et rien n'est téléchargé. Réglages > Protection.
+
+(Les icônes des sites que tu visites sont aussi téléchargées, depuis ces sites.)
 
 ## Compiler
 
 Il faut Rust (édition 2024) et les outils de ligne de commande Xcode.
 
 ```sh
+rustup target add aarch64-apple-darwin x86_64-apple-darwin   # une fois
 cargo test                              # tests du cœur Rust
 cargo clippy --all-targets -- -D warnings
-./scripts/mac-app.sh                    # construit target/Petrel.app
+./scripts/mac-app.sh                    # construit target/Petrel.app (universelle)
 ```
 
 Un build de débogage accepte `PETREL_SCRIPT` pour piloter l'application (voir `docs/conception.md`).
@@ -70,6 +82,14 @@ Un build de débogage accepte `PETREL_SCRIPT` pour piloter l'application (voir `
 Le workflow *Release* construit l'application, publie `Petrel-vX.Y.Z.zip` et son empreinte, et refuse une
 étiquette qui ne correspond pas au `Cargo.toml`. Les installations existantes verront la nouvelle version
 au prochain contrôle.
+
+### Installation en un clic
+
+Elle reste inactive tant que `src/update-key.pub.pem` est vide : Petrel ouvre alors la page de la
+publication. Pour l'activer : créer une paire de clés ECDSA P-256, mettre la clé **publique** dans ce
+fichier et la clé privée dans le secret `PETREL_SIGNING_KEY` du dépôt. Le workflow signe alors l'archive
+(`.zip.sig`) et l'application refuse toute archive non signée par cette clé. La clé privée ne doit jamais
+entrer dans le dépôt.
 
 ## Conception
 
