@@ -15,7 +15,8 @@ pas de moteur embarqué, donc une application d'environ 2 Mo (Apple Silicon et I
   **téléchargements** avec progression, **palette de commandes** (⌘K).
 - **Glisser-déposer** pour réordonner les onglets et les favoris.
 - **Reprise après plantage** : la session revient, sans recharger en boucle une page fautive.
-- **Mises à jour** annoncées avec leur numéro de version (rien ne s'installe sans ton accord).
+- **Mises à jour** annoncées avec leur numéro de version et installées en un clic, signature vérifiée
+  (rien ne s'installe sans ton accord).
 
 ## Installer
 
@@ -85,11 +86,10 @@ au prochain contrôle.
 
 ### Installation en un clic
 
-Elle reste inactive tant que `src/update-key.pub.pem` est vide : Petrel ouvre alors la page de la
-publication. Pour l'activer : créer une paire de clés ECDSA P-256, mettre la clé **publique** dans ce
-fichier et la clé privée dans le secret `PETREL_SIGNING_KEY` du dépôt. Le workflow signe alors l'archive
-(`.zip.sig`) et l'application refuse toute archive non signée par cette clé. La clé privée ne doit jamais
-entrer dans le dépôt.
+Le workflow signe l'archive (`.zip.sig`) avec la clé privée du secret `PETREL_SIGNING_KEY`, et l'application
+refuse toute archive que la clé publique `src/update-key.pub.pem` ne reconnaît pas. La clé privée n'entre
+jamais dans le dépôt. Si elle est perdue, il faut en embarquer une nouvelle, et les installations existantes
+se mettent à jour à la main une fois. Les versions antérieures à la 0.3.0 aussi.
 
 ## Conception
 
