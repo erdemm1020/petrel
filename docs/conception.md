@@ -88,6 +88,8 @@ Objective-C++ (`src/native/`) :
   libéré avec le dernier. Hors session, historique, icônes, favoris, téléchargements enregistrés.
 - **⌘ + clic sur un lien** : la navigation est annulée et rejouée dans un onglet en fin de barre, chargé
   tout de suite et privé si la page l'est. Avec ⇧, on y va. Un clic fabriqué par la page ne porte pas ⌘.
+- **Aucune taille minimale** : les gestionnaires de fenêtres (yabai) la réduisent librement. La palette se
+  resserre, l'inspecteur laisse 40 % à la page ; le panneau de réglages est coupé sous 470 points de haut.
 - **Attraper la fenêtre** : elle est déclarée fixe (`movable = NO`), sinon macOS la déplace aussi quand on
   tire le titre ou l'icône d'un onglet, qui ne sont pas la vue de l'onglet. La coque lance elle-même le
   déplacement (`performWindowDragWithEvent:`) sur les seules parties vides.

@@ -208,7 +208,6 @@ WKUserScript *PrintScript() {
   // AppKit ne déplace jamais la fenêtre : il le ferait aussi depuis le titre ou l'icône d'un onglet.
   // Nous le demandons nous-mêmes, sur les seules parties vides (filterEvent:).
   _window.movable = NO;
-  _window.minSize = NSMakeSize(900, 680);
   _window.delegate = self;
   [_window center];
   if (!Headless()) _window.frameAutosaveName = @"PetrelMainWindow";
@@ -1194,9 +1193,10 @@ WKUserScript *PrintScript() {
     self->_background.frame = bounds;
     self->_chromeHost.frame = bounds;
     NSRect web = [self->_layout layoutInBounds:bounds];
-    if (self->_inspector.open) {  // l'inspecteur prend le bas, la page garde au moins 200 points
+    if (self->_inspector.open) {  // l'inspecteur prend le bas ; en petite fenêtre, la page garde 40 %
       CGFloat wanted = self->_inspectorHeight > 0 ? self->_inspectorHeight : round(web.size.height * 0.45);
-      CGFloat height = MAX(200, MIN(wanted, web.size.height - 208));
+      CGFloat floor = MIN(200, round(web.size.height * 0.6));
+      CGFloat height = MAX(floor, MIN(wanted, web.size.height - 208));
       self->_inspector.view.frame = NSMakeRect(NSMinX(web), NSMaxY(web) - height, web.size.width, height);
       web.size.height -= height + 8;
     }
@@ -2035,7 +2035,19 @@ static void CollectViews(NSView *root, NSString *className, NSMutableArray<NSVie
       [self debugGrip:arg at:NSMakePoint(xy[0].doubleValue, NSHeight(_window.frame) - xy[1].doubleValue)];
     }
   } else if ([name isEqualToString:@"winsize"]) {
-    fprintf(stderr, "taille=%.0fx%.0f\n", NSWidth(_window.frame), NSHeight(_window.frame));
+    fprintf(stderr, "taille=%.0fx%.0f mini=%.0fx%.0f\n", NSWidth(_window.frame), NSHeight(_window.frame),
+            _window.minSize.width, _window.minSize.height);
+  } else if ([name isEqualToString:@"tient"]) {  // la palette ouverte tient-elle dans la fenêtre ?
+    NSView *panel = [_palette valueForKey:@"panel"];
+    fprintf(stderr, "palette %.0fx%.0f à %.0f,%.0f tient=%d\n", NSWidth(panel.frame), NSHeight(panel.frame),
+            NSMinX(panel.frame), NSMinY(panel.frame), NSContainsRect(_root.bounds, panel.frame));
+  } else if ([name isEqualToString:@"taille"]) {  // taille:l,h
+    NSArray<NSString *> *size = [arg componentsSeparatedByString:@","];
+    if (size.count == 2) {
+      NSRect frame = _window.frame;
+      frame.size = NSMakeSize(size[0].doubleValue, size[1].doubleValue);
+      [_window setFrame:frame display:YES];
+    }
   } else if ([name isEqualToString:@"window"]) {
     fprintf(stderr, "window=%ld\n", (long)_window.windowNumber);
   }

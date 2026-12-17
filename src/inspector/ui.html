@@ -20,6 +20,8 @@
   button:hover { background: var(--field); }
   button.on { background: var(--accent); color: #fff; }
   .spacer { flex: 1; }
+  /* Fenêtre étroite : la croix reste visible. */
+  @media (max-width: 560px) { header button { padding: 4px 6px; } #refresh, #reload { display: none; } }
   input, textarea { font: 11.5px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--fg);
                     background: var(--field); border: 0; outline: none; }
   .bar input { flex: 1; min-width: 60px; padding: 3px 8px; border-radius: 6px; }

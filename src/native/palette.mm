@@ -305,11 +305,14 @@ BOOL Matches(NSString *haystack, NSString *query) {
 
 - (void)rebuildRows {
   _items = [self itemsForQuery:_field.stringValue];
+  // Petite fenêtre : seulement les lignes qui se voient, pour que les flèches ne sortent pas du panneau.
+  NSUInteger fit = (NSUInteger)MAX(1, floor((NSHeight(self.bounds) - kFieldHeight - 32) / kRowHeight));
+  if (_items.count > fit) _items = [_items subarrayWithRange:NSMakeRange(0, fit)];
   for (NSView *view in [_rows.subviews copy]) [view removeFromSuperview];
   NSMutableArray<PPaletteRow *> *views = [NSMutableArray array];
   CGFloat y = 0;
   for (NSUInteger i = 0; i < _items.count; i++) {
-    PPaletteRow *row = [[PPaletteRow alloc] initWithFrame:NSMakeRect(0, y, kPanelWidth, kRowHeight)];
+    PPaletteRow *row = [[PPaletteRow alloc] initWithFrame:NSMakeRect(0, y, self.panelWidth, kRowHeight)];
     [row configureWith:_items[i] theme:_theme];
     __weak PPalette *weakSelf = self;
     row.onHover = ^{ [weakSelf selectIndex:(NSInteger)i]; };
@@ -327,10 +330,16 @@ BOOL Matches(NSString *haystack, NSString *query) {
 
   CGFloat rowsHeight = _items.count ? y + 8 : 0;
   _rule.hidden = _items.count == 0;
-  _rows.frame = NSMakeRect(0, kFieldHeight + 1, kPanelWidth, rowsHeight);
+  _rows.frame = NSMakeRect(0, kFieldHeight + 1, self.panelWidth, rowsHeight);
   NSRect panel = _panel.frame;
-  panel.size = NSMakeSize(kPanelWidth, kFieldHeight + (rowsHeight ? 1 + rowsHeight : 0));
+  panel.size = NSMakeSize(self.panelWidth, kFieldHeight + (rowsHeight ? 1 + rowsHeight : 0));
   _panel.frame = panel;
+  self.needsLayout = YES;
+}
+
+// Jamais plus large que la fenêtre : un gestionnaire comme yabai la réduit beaucoup.
+- (CGFloat)panelWidth {
+  return MIN(kPanelWidth, NSWidth(self.bounds) - 16);
 }
 
 - (void)selectIndex:(NSInteger)index {
@@ -353,11 +362,16 @@ BOOL Matches(NSString *haystack, NSString *query) {
 - (void)layout {
   [super layout];
   NSRect b = self.bounds;
+  CGFloat width = self.panelWidth;
   NSRect panel = _panel.frame;
-  panel.origin = NSMakePoint((b.size.width - kPanelWidth) / 2, MAX(b.size.height * 0.16, 56));
+  panel.size.width = width;
+  CGFloat top = MAX(b.size.height * 0.16, 56);
+  panel.origin = NSMakePoint((b.size.width - width) / 2, MAX(8, MIN(top, b.size.height - panel.size.height - 8)));
   _panel.frame = panel;
-  _field.frame = NSMakeRect(24, (kFieldHeight - 26) / 2, kPanelWidth - 48, 26);
-  _rule.frame = NSMakeRect(16, kFieldHeight, kPanelWidth - 32, 1);
+  _field.frame = NSMakeRect(24, (kFieldHeight - 26) / 2, width - 48, 26);
+  _rule.frame = NSMakeRect(16, kFieldHeight, width - 32, 1);
+  [_rows setFrameSize:NSMakeSize(width, NSHeight(_rows.frame))];
+  for (NSView *row in _rows.subviews) [row setFrameSize:NSMakeSize(width, kRowHeight)];
 }
 
 - (void)presentInView:(NSView *)root {
