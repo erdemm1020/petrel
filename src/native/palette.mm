@@ -199,6 +199,7 @@ BOOL Matches(NSString *haystack, NSString *query) {
   add(@"Fermer l’onglet", @"⌘W", @"xmark", ^{ [browser closeCurrentTab:nil]; });
   add(@"Épingler ou détacher l’onglet", @"Onglets", @"pin", ^{ [browser togglePinCurrent:nil]; });
   add(@"Inspecteur", @"⌥⌘I", @"wrench.and.screwdriver", ^{ [browser toggleInspector:nil]; });
+  add(@"Copier l’adresse de la page", @"⇧⌘C", @"doc.on.doc", ^{ [browser copyAddress:nil]; });
   add(@"Imprimer", @"⌘P", @"printer", ^{ [browser printPage:nil]; });
   add(@"Bloquer les pubs sur ce site (oui / non)", @"Bloqueur", @"shield.lefthalf.filled", ^{ [browser toggleBlockerHere:nil]; });
   add(@"Téléchargements", @"⇧⌘J", @"arrow.down.circle", ^{ [browser toggleDownloads:nil]; });

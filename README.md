@@ -46,7 +46,7 @@ Apple Silicon et Intel, macOS 13 ou plus.
 | | |
 |---|---|
 | ⌘T · ⌘⇧N · ⌘W · ⌘⇧T | nouvel onglet · onglet privé · fermer · rouvrir |
-| ⌘L · ⌘K | adresse · palette de commandes |
+| ⌘L · ⌘K · ⇧⌘C | adresse · palette de commandes · copier l'adresse |
 | ⌘ + clic · ⇧⌘ + clic | ouvrir le lien dans un nouvel onglet · et y aller |
 | ⌘F · ⌘G · ⇧⌘G | rechercher dans la page · suivant · précédent |
 | ⌘D · ⌘Y · ⇧⌘J | favori · historique · téléchargements |

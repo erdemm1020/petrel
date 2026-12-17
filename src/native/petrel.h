@@ -98,6 +98,15 @@ inline NSURL *Resolve(NSString *text) {
 inline NSString *Display(NSString *url) { return Own(petrel_display(url.UTF8String)) ?: @""; }
 // Mode fantôme (builds de débogage, PETREL_HEADLESS=1) : rien n'apparaît à l'écran, pas d'icône dans le
 // Dock, pas de vol de focus, pas de son. Les tests tournent pendant que la machine sert à autre chose.
+// L'adresse sans « nom:motdepasse@ » : ce qu'on peut montrer et copier sans livrer un secret.
+inline NSString *PublicAddress(NSString *address) {
+  NSURLComponents *parts = [NSURLComponents componentsWithString:address];
+  if (!parts.user && !parts.password) return address;
+  parts.user = nil;
+  parts.password = nil;
+  return parts.string ?: @"";
+}
+
 inline bool Headless() {
 #ifdef PETREL_DEBUG
   static const bool on = getenv("PETREL_HEADLESS") != nullptr;

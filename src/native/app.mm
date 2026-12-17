@@ -113,6 +113,7 @@ constexpr NSEventModifierFlags kCtrlShift = NSEventModifierFlagControl | NSEvent
   AddItem(edit, @"Copier", @selector(copy:), @"c");
   AddItem(edit, @"Coller", @selector(paste:), @"v");
   AddItem(edit, @"Tout sélectionner", @selector(selectAll:), @"a");
+  AddItem(edit, @"Copier l’adresse de la page", @selector(copyAddress:), @"c", b, kCmdShift);
   [edit addItem:NSMenuItem.separatorItem];
   AddItem(edit, @"Remplir avec KeePassXC", @selector(fillPassword:), @"l", b, kCmdShift);
   AddItem(edit, @"Enregistrer dans KeePassXC", @selector(savePassword:), @"", b);

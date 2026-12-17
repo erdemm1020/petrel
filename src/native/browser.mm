@@ -975,7 +975,10 @@ WKUserScript *PrintScript() {
     return NO;
   }
   NSView *hit = [frame hitTest:point];
-  if (hit == _overlay) return YES;  // le voile autour du tutoriel et des réglages
+  if (hit && hit == _overlay) {
+    // Le voile du tutoriel se tire partout ; celui des réglages par le haut seulement, ailleurs un clic les ferme.
+    return _overlay.onboarding || NSHeight(frame.bounds) - point.y <= S(40);
+  }
   if ([hit isDescendantOf:_root] && hit != _root && ![hit isDescendantOf:_background] &&
       ![hit isDescendantOf:_chromeHost]) {
     return NO;
@@ -1182,6 +1185,19 @@ WKUserScript *PrintScript() {
   if (!_selected.web) return 0;
   NSInteger percent = lround(_selected.web.pageZoom * 100);
   return percent == petrel_zoom_default() ? 0 : percent;
+}
+
+- (void)copyAddress:(id)sender {
+  NSString *address = PublicAddress(_selected.url.absoluteString ?: @"");
+  if (!address.length || [address isEqualToString:@"about:blank"]) {
+    Beep();
+    return;
+  }
+  // Les essais sans écran ont leur presse-papiers : celui de la personne reste intact.
+  NSPasteboard *board = Headless() ? [NSPasteboard pasteboardWithName:@"org.petrel.essai"] : NSPasteboard.generalPasteboard;
+  [board clearContents];
+  [board setString:address forType:NSPasteboardTypeString];
+  [self toast:@"Adresse copiée" symbol:@"doc.on.doc" top:NO action:nil];
 }
 
 #pragma mark - Apparence
@@ -2027,6 +2043,17 @@ static void CollectViews(NSView *root, NSString *className, NSMutableArray<NSVie
         hitTest:NSMakePoint(xy[0].doubleValue, NSHeight(_window.frame) - xy[1].doubleValue)];
     if ([view isKindOfClass:NSButton.class]) [(NSButton *)view performClick:nil];
     fprintf(stderr, "appui=%s panneau=%d\n", view.className.UTF8String, _quick.showing);
+  } else if ([name isEqualToString:@"touche"]) {  // touche:x,y — le chemin d'un vrai clic : filtre, puis vue visée
+    NSArray<NSString *> *xy = [arg componentsSeparatedByString:@","];
+    if (xy.count != 2) return;
+    NSPoint point = NSMakePoint(xy[0].doubleValue, NSHeight(_window.frame) - xy[1].doubleValue);
+    NSEvent *event = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:point modifierFlags:0
+                                       timestamp:NSProcessInfo.processInfo.systemUptime
+                                    windowNumber:_window.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1];
+    NSView *hit = [_window.contentView.superview hitTest:point];
+    BOOL passed = [self filterEvent:event] != nil;
+    if (passed) [hit mouseDown:event];
+    fprintf(stderr, "touche=%s passe=%d\n", hit.className.UTF8String, passed);
   } else if ([name isEqualToString:@"prises"]) {  // qui déplacerait la fenêtre si on l'attrapait là ?
     [self debugGrips];
   } else if ([name isEqualToString:@"prise"]) {  // prise:x,y depuis le haut à gauche
@@ -2050,6 +2077,40 @@ static void CollectViews(NSView *root, NSString *className, NSMutableArray<NSVie
       if ([color isEqual:self->_theme.text]) [strong appendString:[shown.string substringWithRange:range]];
     }];
     fprintf(stderr, "barre=[%s] fort=[%s]\n", field.stringValue.UTF8String, strong.UTF8String);
+  } else if ([name isEqualToString:@"carte"]) {  // la carte des réglages ou du tutoriel
+    NSView *card = [_overlay valueForKey:@"card"];
+    fprintf(stderr, "carte=%.0fx%.0f à %.0f,%.0f ouverte=%d fenetre=%.0fx%.0f\n", NSWidth(card.frame), NSHeight(card.frame),
+            NSMinX(card.frame), NSMinY(card.frame), _overlay.superview != nil, NSWidth(_root.bounds),
+            NSHeight(_root.bounds));
+  } else if ([name isEqualToString:@"rapide"]) {  // le panneau de la roue
+    if (!_quick.showing) [self toggleQuickSettings:nil];
+    NSView *body = [_quick valueForKey:@"body"];
+    fprintf(stderr, "rapide=%.0fx%.0f tient=%d contenu=%.0f à %.0f\n", NSWidth(_quick.frame), NSHeight(_quick.frame),
+            NSContainsRect(_root.bounds, _quick.frame), NSHeight(body.frame), NSMinY(body.frame));
+  } else if ([name isEqualToString:@"molette"]) {  // molette:x,y,dx,dy — sur la vue à cet endroit
+    NSArray<NSString *> *v = [arg componentsSeparatedByString:@","];
+    if (v.count != 4) return;
+    NSView *hit = [_window.contentView.superview
+        hitTest:NSMakePoint(v[0].doubleValue, NSHeight(_window.frame) - v[1].doubleValue)];
+    CGEventRef wheel = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 2, v[3].intValue, v[2].intValue);
+    [hit scrollWheel:[NSEvent eventWithCGEvent:wheel]];
+    CFRelease(wheel);
+  } else if ([name isEqualToString:@"raccourci"]) {  // raccourci:CODE,cmd,shift — une vraie frappe, via les menus
+    NSArray<NSString *> *parts = [arg componentsSeparatedByString:@","];
+    CGEventFlags flags = 0;
+    if ([parts containsObject:@"cmd"]) flags |= kCGEventFlagMaskCommand;
+    if ([parts containsObject:@"shift"]) flags |= kCGEventFlagMaskShift;
+    if ([parts containsObject:@"alt"]) flags |= kCGEventFlagMaskAlternate;
+    // Fabriqué, jamais posté : seul Petrel le voit. La disposition du clavier donne les caractères.
+    CGEventRef key = CGEventCreateKeyboardEvent(NULL, (CGKeyCode)parts.firstObject.intValue, true);
+    CGEventSetFlags(key, flags);
+    NSEvent *event = [NSEvent eventWithCGEvent:key];
+    CFRelease(key);
+    fprintf(stderr, "raccourci %s car=%s sans=%s pris=%d\n", arg.UTF8String, event.characters.UTF8String,
+            event.charactersIgnoringModifiers.UTF8String, [NSApp.mainMenu performKeyEquivalent:event]);
+  } else if ([name isEqualToString:@"presse"]) {  // le presse-papiers d'essai
+    NSString *text = [[NSPasteboard pasteboardWithName:@"org.petrel.essai"] stringForType:NSPasteboardTypeString];
+    fprintf(stderr, "presse=[%s]\n", text.UTF8String ?: "");
   } else if ([name isEqualToString:@"tient"]) {  // la palette ouverte tient-elle dans la fenêtre ?
     NSView *panel = [_palette valueForKey:@"panel"];
     fprintf(stderr, "palette %.0fx%.0f à %.0f,%.0f tient=%d\n", NSWidth(panel.frame), NSHeight(panel.frame),

@@ -13,7 +13,10 @@ constexpr CGFloat kInner = kWidth - 2 * kPadding;
 
 @implementation PQuickSettings {
   __weak PBrowser *_browser;
-  CGFloat _height;
+  CGFloat _height;  // celle du contenu
+  CGFloat _room;    // ce que la fenêtre laisse au panneau ; au-delà, il défile
+  PFlippedView *_clip;  // ce qui dépasse du panneau est coupé ; son ombre, non
+  PFlippedView *_body;
 }
 
 - (instancetype)initWithBrowser:(PBrowser *)browser {
@@ -24,6 +27,14 @@ constexpr CGFloat kInner = kWidth - 2 * kPadding;
     self.layer.shadowOpacity = 0.3;
     self.layer.shadowRadius = 20;
     self.layer.shadowOffset = CGSizeMake(0, -8);
+    _room = CGFLOAT_MAX;
+    _body = [[PFlippedView alloc] init];
+    _clip = [[PFlippedView alloc] initWithFrame:self.bounds];
+    _clip.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    _clip.wantsLayer = YES;
+    _clip.layer.masksToBounds = YES;
+    [_clip addSubview:_body];
+    [self addSubview:_clip];
   }
   return self;
 }
@@ -42,14 +53,27 @@ constexpr CGFloat kInner = kWidth - 2 * kPadding;
 
 - (void)showIn:(NSView *)root anchor:(NSView *)anchor {
   _anchor = anchor;
+  _room = MAX(root.bounds.size.height - 16, 60);
+  [_body setFrameOrigin:NSZeroPoint];
   [self reload];
   NSRect from = anchor ? [root convertRect:anchor.bounds fromView:anchor]
                        : NSMakeRect(root.bounds.size.width - 40, 6, 30, 30);
   CGFloat x = MAX(8, MIN(NSMaxX(from) - kWidth, root.bounds.size.width - kWidth - 8));
+  CGFloat height = MIN(_height, _room);
   CGFloat y = NSMaxY(from) + 6;
-  if (y + _height > root.bounds.size.height - 8) y = MAX(8, NSMinY(from) - _height - 6);
-  self.frame = NSMakeRect(x, y, kWidth, _height);
+  if (y + height > root.bounds.size.height - 8) y = MAX(8, NSMinY(from) - height - 6);
+  self.frame = NSMakeRect(x, y, kWidth, height);
   [root addSubview:self positioned:NSWindowAbove relativeTo:nil];
+}
+
+// Fenêtre trop basse pour tout le panneau : la molette le fait défiler.
+- (void)panBy:(CGFloat)delta {
+  CGFloat lowest = MIN(self.frame.size.height - _height, 0);
+  [_body setFrameOrigin:NSMakePoint(0, MAX(lowest, MIN(_body.frame.origin.y + delta, 0)))];
+}
+
+- (void)scrollWheel:(NSEvent *)event {
+  [self panBy:event.scrollingDeltaY * (event.hasPreciseScrollingDeltas ? 1 : 16)];
 }
 
 - (void)dismiss {
@@ -61,7 +85,7 @@ constexpr CGFloat kInner = kWidth - 2 * kPadding;
   label.font = [NSFont systemFontOfSize:11 weight:NSFontWeightSemibold];
   label.textColor = theme.dim;
   label.frame = NSMakeRect(kPadding, y, kInner, 15);
-  [self addSubview:label];
+  [_body addSubview:label];
   return label;
 }
 
@@ -80,7 +104,7 @@ constexpr CGFloat kInner = kWidth - 2 * kPadding;
   CGFloat each = floor((kInner - 8) / labels.count);
   for (NSInteger i = 0; i < (NSInteger)labels.count; i++) [control setWidth:each forSegment:i];
   control.frame = NSMakeRect(kPadding, y, kInner, 26);
-  [self addSubview:control];
+  [_body addSubview:control];
   return control;
 }
 
@@ -88,7 +112,7 @@ constexpr CGFloat kInner = kWidth - 2 * kPadding;
   PBrowser *browser = _browser;
   if (!browser) return;
   PTheme *theme = browser.theme;
-  self.subviews = @[];
+  _body.subviews = @[];
   self.layer.cornerRadius = R(16);
   self.layer.backgroundColor = theme.active.CGColor;
   self.layer.borderColor = theme.line.CGColor;
@@ -105,7 +129,7 @@ constexpr CGFloat kInner = kWidth - 2 * kPadding;
   value.textColor = theme.text;
   value.alignment = NSTextAlignmentCenter;
   value.frame = NSMakeRect(kPadding + 36, y + 6, kInner - 72, 19);
-  for (NSView *view in @[ less, value, more ]) [self addSubview:view];
+  for (NSView *view in @[ less, value, more ]) [_body addSubview:view];
   [less applyTheme:theme];
   [more applyTheme:theme];
   y += 34;
@@ -128,7 +152,7 @@ constexpr CGFloat kInner = kWidth - 2 * kPadding;
     swatch.layer.backgroundColor = each.bgTop.CGColor;
     swatch.layer.borderWidth = [each.identifier isEqualToString:theme.identifier] ? 3 : 7;
     swatch.layer.borderColor = each.accent.CGColor;
-    [self addSubview:swatch];
+    [_body addSubview:swatch];
   }];
   y += dot + 14;
 
@@ -162,9 +186,12 @@ constexpr CGFloat kInner = kWidth - 2 * kPadding;
             NSFontAttributeName : [NSFont systemFontOfSize:12.5 weight:NSFontWeightMedium],
           }];
   all.frame = NSMakeRect(kPadding, y, kInner, 30);
-  [self addSubview:all];
+  [_body addSubview:all];
   _height = y + 30 + 12;
-  [self setFrameSize:NSMakeSize(kWidth, _height)];
+  [_body setFrameSize:NSMakeSize(kWidth, _height)];
+  [self setFrameSize:NSMakeSize(kWidth, MIN(_height, _room))];
+  _clip.layer.cornerRadius = R(16);
+  [self panBy:0];
 }
 
 - (void)smaller:(id)sender {

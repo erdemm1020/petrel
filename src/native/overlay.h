@@ -9,6 +9,7 @@ typedef NS_ENUM(NSInteger, POverlayMode) {
 };
 
 @interface POverlay : PFlippedView
+@property(nonatomic, readonly) BOOL onboarding;   // tutoriel, et non réglages
 - (instancetype)initWithBrowser:(PBrowser *)browser mode:(POverlayMode)mode;
 - (void)presentInView:(NSView *)root;
 - (void)dismissAnimated:(BOOL)animated;

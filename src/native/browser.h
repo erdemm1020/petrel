@@ -79,6 +79,7 @@
 - (void)makeDefaultBrowser:(id)sender;
 - (void)clearHistory:(id)sender;
 - (void)printPage:(id)sender;          // ⌘P
+- (void)copyAddress:(id)sender;        // ⇧⌘C
 - (void)toggleInspector:(id)sender;  // ⌘⌥I
 - (void)togglePinCurrent:(id)sender;
 - (void)toggleBlockerHere:(id)sender;  // active ou désactive le bloqueur sur le site affiché

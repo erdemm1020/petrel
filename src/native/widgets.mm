@@ -202,6 +202,7 @@ NSTextField *Label(CGFloat size, NSFontWeight weight) {
 
 @implementation PField
 - (BOOL)becomeFirstResponder {
+  self.cell.scrollable = YES;  // en saisie on fait défiler ; au repos le texte trop long finit par « … »
   BOOL accepted = [super becomeFirstResponder];
   if (accepted && self.onFocus) self.onFocus();
   return accepted;
@@ -396,24 +397,24 @@ NSTextField *Label(CGFloat size, NSFontWeight weight) {
 // montré : il afficherait un secret, ou pousserait le vrai domaine hors de la barre.
 - (NSString *)visibleAddress {
   if (_startPage || !_full || [_full isEqualToString:@"about:blank"]) return @"";
-  NSURLComponents *parts = [NSURLComponents componentsWithString:_full];
-  if (!parts.user && !parts.password) return _full;
-  parts.user = nil;
-  parts.password = nil;
-  return parts.string ?: @"";
+  return PublicAddress(_full);
 }
 
 - (void)refreshText {
   NSString *address = self.visibleAddress;
   NSURLComponents *parts = [NSURLComponents componentsWithString:address];
   _field.toolTip = address.length ? address : nil;
+  _field.lineBreakMode = NSLineBreakByTruncatingTail;
   if (!address.length || !_theme) {
     _field.stringValue = address;
     return;
   }
+  NSMutableParagraphStyle *cut = [[NSMutableParagraphStyle alloc] init];
+  cut.lineBreakMode = NSLineBreakByTruncatingTail;
   NSMutableAttributedString *shown = [[NSMutableAttributedString alloc]
       initWithString:address
           attributes:@{
+            NSParagraphStyleAttributeName : cut,
             NSFontAttributeName : _field.font,
             NSForegroundColorAttributeName : _theme.text,
           }];

@@ -283,6 +283,7 @@ static void Fill(NSColor *color, NSRect rect, CGFloat radius) {
   __weak PBrowser *_browser;
   POverlayMode _mode;
   PFlippedView *_card;
+  NSPoint _pan;  // fenêtre trop petite pour la carte : de combien on l'a fait défiler
   NSView *_content;
   PPillButton *_next, *_previous, *_close;
   NSButton *_skip;
@@ -313,9 +314,11 @@ static void Fill(NSColor *color, NSRect rect, CGFloat radius) {
   return _mode == POverlayModeOnboarding;
 }
 
+// La carte suit la fenêtre tant que son contenu y tient ; en dessous, sa taille ne bouge plus et on défile.
 - (CGFloat)cardHeight {
   CGFloat wanted = [self onboarding] ? 580 : 612;
-  return MIN(wanted, MAX(self.bounds.size.height - 32, 440));
+  CGFloat least = [self onboarding] ? 520 : 592;
+  return MAX(least, MIN(wanted, self.bounds.size.height - 32));
 }
 
 #pragma mark Cycle
@@ -391,8 +394,22 @@ static void Fill(NSColor *color, NSRect rect, CGFloat radius) {
 - (void)layoutCard {
   NSRect b = self.bounds;
   CGFloat height = [self cardHeight];
-  CGFloat width = MIN(kCardWidth, b.size.width - 32);
-  _card.frame = NSMakeRect((b.size.width - width) / 2, (b.size.height - height) / 2, width, height);
+  CGFloat width = MAX(620, MIN(kCardWidth, b.size.width - 32));
+  // Centrée si elle tient, avec 16 points de marge ; sinon calée en haut à gauche et défilable jusqu'au bout.
+  CGFloat (^place)(CGFloat, CGFloat, CGFloat) = ^CGFloat(CGFloat room, CGFloat size, CGFloat pan) {
+    if (size + 32 <= room) return round((room - size) / 2);
+    return MAX(room - size - 16, MIN(16, 16 + pan));
+  };
+  CGFloat x = place(b.size.width, width, _pan.x), y = place(b.size.height, height, _pan.y);
+  _pan = NSMakePoint(x - 16, y - 16);
+  _card.frame = NSMakeRect(x, y, width, height);
+}
+
+- (void)scrollWheel:(NSEvent *)event {
+  CGFloat step = event.hasPreciseScrollingDeltas ? 1 : 16;
+  _pan.x += event.scrollingDeltaX * step;
+  _pan.y += event.scrollingDeltaY * step;
+  [self layoutCard];
 }
 
 - (void)layout {
