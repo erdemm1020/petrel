@@ -322,6 +322,7 @@ NSTextField *Label(CGFloat size, NSFontWeight weight) {
   [_shield applyTheme:theme];
   [self refreshStar];
   [self refreshZoom];
+  if (!self.editing) [self refreshText];
 }
 
 - (void)refreshStar {
@@ -391,8 +392,38 @@ NSTextField *Label(CGFloat size, NSFontWeight weight) {
   [_progress setProgress:progress loading:loading];
 }
 
+// L'adresse entière : le domaine ressort, le reste est en retrait. Un « nom:motdepasse@ » n'est jamais
+// montré : il afficherait un secret, ou pousserait le vrai domaine hors de la barre.
+- (NSString *)visibleAddress {
+  if (_startPage || !_full || [_full isEqualToString:@"about:blank"]) return @"";
+  NSURLComponents *parts = [NSURLComponents componentsWithString:_full];
+  if (!parts.user && !parts.password) return _full;
+  parts.user = nil;
+  parts.password = nil;
+  return parts.string ?: @"";
+}
+
 - (void)refreshText {
-  _field.stringValue = (_startPage || !_full) ? @"" : Display(_full);
+  NSString *address = self.visibleAddress;
+  NSURLComponents *parts = [NSURLComponents componentsWithString:address];
+  _field.toolTip = address.length ? address : nil;
+  if (!address.length || !_theme) {
+    _field.stringValue = address;
+    return;
+  }
+  NSMutableAttributedString *shown = [[NSMutableAttributedString alloc]
+      initWithString:address
+          attributes:@{
+            NSFontAttributeName : _field.font,
+            NSForegroundColorAttributeName : _theme.text,
+          }];
+  NSRange host = parts.rangeOfHost;
+  if (host.location != NSNotFound && host.length && [parts.string isEqualToString:address]) {
+    NSUInteger end = NSMaxRange(parts.rangeOfPort.location != NSNotFound ? parts.rangeOfPort : host);
+    [shown addAttribute:NSForegroundColorAttributeName value:_theme.dim range:NSMakeRange(0, host.location)];
+    [shown addAttribute:NSForegroundColorAttributeName value:_theme.dim range:NSMakeRange(end, address.length - end)];
+  }
+  _field.attributedStringValue = shown;
 }
 
 - (void)focus {
@@ -411,7 +442,7 @@ NSTextField *Label(CGFloat size, NSFontWeight weight) {
 }
 
 - (void)didFocus {
-  _field.stringValue = _full ?: @"";
+  _field.stringValue = self.visibleAddress;
   _field.alignment = NSTextAlignmentLeft;
   [_field selectText:nil];
   [self setFocused:YES];

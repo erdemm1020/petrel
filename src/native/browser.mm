@@ -2037,6 +2037,19 @@ static void CollectViews(NSView *root, NSString *className, NSMutableArray<NSVie
   } else if ([name isEqualToString:@"winsize"]) {
     fprintf(stderr, "taille=%.0fx%.0f mini=%.0fx%.0f\n", NSWidth(_window.frame), NSHeight(_window.frame),
             _window.minSize.width, _window.minSize.height);
+  } else if ([name isEqualToString:@"adresse"]) {  // ⌘L
+    [self focusAddress:nil];
+  } else if ([name isEqualToString:@"barre"]) {  // ce que montre la barre d'adresse, et ce qui ressort
+    NSMutableArray<NSView *> *bars = [NSMutableArray array];
+    CollectViews(_chromeHost, @"PAddressBar", bars);
+    NSTextField *field = [bars.firstObject valueForKey:@"field"];
+    NSAttributedString *shown = field.attributedStringValue;
+    NSMutableString *strong = [NSMutableString string];
+    [shown enumerateAttribute:NSForegroundColorAttributeName inRange:NSMakeRange(0, shown.length) options:0
+                   usingBlock:^(id color, NSRange range, BOOL *stop) {
+      if ([color isEqual:self->_theme.text]) [strong appendString:[shown.string substringWithRange:range]];
+    }];
+    fprintf(stderr, "barre=[%s] fort=[%s]\n", field.stringValue.UTF8String, strong.UTF8String);
   } else if ([name isEqualToString:@"tient"]) {  // la palette ouverte tient-elle dans la fenêtre ?
     NSView *panel = [_palette valueForKey:@"panel"];
     fprintf(stderr, "palette %.0fx%.0f à %.0f,%.0f tient=%d\n", NSWidth(panel.frame), NSHeight(panel.frame),

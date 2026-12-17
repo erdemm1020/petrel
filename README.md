@@ -5,6 +5,7 @@
 Un navigateur macOS minimal. Cœur en Rust, coque en Objective-C++, rendu par le WebKit du système :
 pas de moteur embarqué, donc une application d'environ 3 Mo (Apple Silicon et Intel) et peu de mémoire.
 
+- **Adresse entière** dans la barre, le domaine mis en avant.
 - **Onglets** qui s'endorment quand on ne s'en sert plus (déchargés après 10 minutes par défaut), et
   **onglets épinglés**.
 - **Bloqueur de publicités et de pisteurs**, désactivable site par site.
