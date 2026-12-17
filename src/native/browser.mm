@@ -13,6 +13,7 @@
 #import "layouts.h"
 #import "overlay.h"
 #import "palette.h"
+#import "windows.h"
 
 using namespace petrel;
 
@@ -43,14 +44,6 @@ NSString *Hex(NSColor *color) {
   NSColor *rgb = [color colorUsingColorSpace:NSColorSpace.sRGBColorSpace] ?: color;
   return [NSString stringWithFormat:@"#%02X%02X%02X", (int)lround(rgb.redComponent * 255),
                                     (int)lround(rgb.greenComponent * 255), (int)lround(rgb.blueComponent * 255)];
-}
-
-// WebKit n'ajoute pas « Version/x Safari/y » au User-Agent d'une app embarquée, et Google
-// répond alors par sa page « HTML de base ». On annonce la version réelle de Safari.
-NSString *SafariToken() {
-  NSURL *safari = [NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:@"com.apple.Safari"];
-  NSString *version = [NSBundle bundleWithURL:safari].infoDictionary[@"CFBundleShortVersionString"];
-  return [NSString stringWithFormat:@"Version/%@ Safari/605.1.15", version.length ? version : @"18.0"];
 }
 
 NSString *const kErrorPage =
@@ -92,7 +85,8 @@ WKUserScript *PrintScript() {
   PFlippedView *_webCard;
   PToast *_toast;
   PFindBar *_find;
-  int _launch;
+  id _monitor;        // clics et touches de cette fenêtre
+  id _screenObserver;
 
   NSMutableArray<PTab *> *_tabs;
   PTab *_selected;
@@ -101,22 +95,16 @@ WKUserScript *PrintScript() {
   PLayout *_layout;
   NSString *_layoutIdentifier;
   PTheme *_theme;
-  WKWebViewConfiguration *_config;
-  WKWebViewConfiguration *_privateConfig;  // magasin éphémère ; libéré avec le dernier onglet privé
   PTab *_lastPublic;                       // dernier onglet non privé choisi (pour la session)
 
   PPalette *_palette;
   POverlay *_overlay;
   NSTimer *_sweepTimer;
-  NSTimer *_saveTimer;
-  PDownloadCenter *_downloadCenter;
   PDownloadsPanel *_downloadsPanel;
-  PBlocker *_blocker;
   PInspector *_inspector;
   CGFloat _inspectorHeight;  // 0 : la proportion par défaut
   PQuickSettings *_quick;
   PKeePass *_keepass;
-  BOOL _installing;  // une mise à jour est en cours
   NSDate *_lastPagePrint;
 }
 
@@ -131,9 +119,13 @@ WKUserScript *PrintScript() {
 
 #pragma mark - Démarrage
 
-- (void)start {
+// `lines` : les onglets à rouvrir (aucune : une page d'accueil). `beside` : la fenêtre à côté de laquelle se poser.
+- (void)openWithSession:(NSArray<NSString *> *)lines
+                 active:(NSInteger)active
+                 launch:(int)launch
+                  first:(BOOL)first
+                 beside:(NSWindow *)beside {
   ReloadStyle();
-  _launch = petrel_launch_begin();  // 1 ou 2 : le lancement précédent s'est mal terminé
   _tabs = [NSMutableArray array];
   _closed = [NSMutableArray array];
   _theme = [PTheme themeWithIdentifier:Setting(@"theme") ?: kDefaultTheme];
@@ -143,17 +135,13 @@ WKUserScript *PrintScript() {
     if ([entry[@"id"] isEqualToString:savedLayout]) _layoutIdentifier = savedLayout;
   }
 
-  _config = [[WKWebViewConfiguration alloc] init];
-  _config.applicationNameForUserAgent = SafariToken();
-  _config.preferences.elementFullscreenEnabled = YES;
-
-  __weak PBrowser *weakBlocker = self;
-  _blocker = [[PBlocker alloc] init];
-  _blocker.onChange = ^{ [weakBlocker blockerDidChange]; };
-
   [self buildWindow];
-  [self restoreSession];
-  [_blocker start];
+  if (first) {
+    if (!Headless()) _window.frameAutosaveName = @"PetrelMainWindow";  // la taille retenue est la sienne
+  } else if (beside) {  // même taille, un peu décalée : on voit les deux
+    [_window setFrame:NSOffsetRect(beside.frame, 26, -26) display:NO];
+  }
+  [self restoreSession:lines active:active launch:launch];
 
   _layout = [PLayout layoutWithIdentifier:_layoutIdentifier browser:self];
   [_layout installIn:_chromeHost];
@@ -170,8 +158,9 @@ WKUserScript *PrintScript() {
     petrel_history_flush();  // sans effet s'il n'y a rien de nouveau
   }];
 
-  if (_launch >= 1) {
-    BOOL looping = _launch >= 2;
+  if (!first) return;  // annonces et tutoriel : une seule fois
+  if (launch >= 1) {
+    BOOL looping = launch >= 2;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.7 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
       [weakSelf toast:looping ? @"Petrel s’est arrêté plusieurs fois : tes onglets sont là, sans rechargement"
                               : @"Petrel s’est arrêté brutalement : ta session est restaurée"
@@ -210,17 +199,16 @@ WKUserScript *PrintScript() {
   _window.movable = NO;
   _window.delegate = self;
   [_window center];
-  if (!Headless()) _window.frameAutosaveName = @"PetrelMainWindow";
   // Une fenêtre fixe pour AppKit n'est pas ramenée quand son écran disparaît.
   __weak NSWindow *weakWindow = _window;
-  [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidChangeScreenParametersNotification
+  _screenObserver = [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidChangeScreenParametersNotification
                                                   object:nil
                                                    queue:NSOperationQueue.mainQueue
                                               usingBlock:^(NSNotification *note) {
     if (!weakWindow.screen) [weakWindow center];
   }];
   __weak PBrowser *weakTitle = self;
-  [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown | NSEventMaskKeyDown
+  _monitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown | NSEventMaskKeyDown
                                         handler:^NSEvent *(NSEvent *event) {
     return [weakTitle filterEvent:event];
   }];
@@ -239,11 +227,8 @@ WKUserScript *PrintScript() {
   __weak PBrowser *weakFind = self;
   _find.onSearch = ^(NSString *query, BOOL backwards, BOOL fresh) { [weakFind searchPage:query backwards:backwards fresh:fresh]; };
   _find.onClose = ^{ [weakFind closeFind]; };
-  _downloadCenter = [[PDownloadCenter alloc] init];
-  [_downloadCenter loadSaved];
-  _downloadsPanel = [[PDownloadsPanel alloc] initWithCenter:_downloadCenter];
+  _downloadsPanel = [[PDownloadsPanel alloc] initWithCenter:PWindows.shared.downloads];
   _downloadsPanel.onClose = ^{ [weakFind toggleDownloads:nil]; };
-  _downloadCenter.onChange = ^{ [weakFind downloadsChanged]; };
   for (NSView *view in @[ _background, _webCard, _chromeHost ]) [_root addSubview:view];
   _inspector = [[PInspector alloc] init];
   _inspector.onClose = ^{ [weakFind closeInspector]; };
@@ -256,9 +241,8 @@ WKUserScript *PrintScript() {
 
 #pragma mark - Session
 
-- (void)restoreSession {
-  NSString *raw = Setting(@"session") ?: @"";
-  for (NSString *line in [raw componentsSeparatedByString:@"\n"]) {
+- (void)restoreSession:(NSArray<NSString *> *)lines active:(NSInteger)active launch:(int)launch {
+  for (NSString *line in lines) {
     if (line.length == 0) continue;
     // adresse \t titre [\t pin]
     NSArray<NSString *> *fields = [line componentsSeparatedByString:@"\t"];
@@ -276,9 +260,8 @@ WKUserScript *PrintScript() {
     fresh.delegate = self;
     [_tabs addObject:fresh];
   }
-  NSInteger active = [Setting(@"session.active") integerValue];
   _selected = _tabs[(NSUInteger)MAX(0, MIN(active, (NSInteger)_tabs.count - 1))];
-  if (_launch >= 2) {
+  if (launch >= 2) {
     // Plusieurs plantages de suite : les onglets restent là, endormis, mais aucune page ne se charge
     // d'elle-même. Un onglet vide prend la main.
     PTab *fresh = [[PTab alloc] initWithURL:nil title:nil];
@@ -290,9 +273,7 @@ WKUserScript *PrintScript() {
   [self mount:_selected animatedFrom:nil];
 }
 
-- (void)saveSession {
-  [_saveTimer invalidate];
-  _saveTimer = nil;
+- (NSArray<NSString *> *)sessionLines:(NSUInteger *)active {
   NSMutableArray<NSString *> *lines = [NSMutableArray array];
   NSUInteger index = 0, position = 0;
   for (PTab *tab in _tabs) {
@@ -305,21 +286,72 @@ WKUserScript *PrintScript() {
                                   withString:@" "];
     [lines addObject:[NSString stringWithFormat:@"%@\t%@%@", address, title, tab.pinned ? @"\tpin" : @""]];
   }
-  SetSetting(@"session", [lines componentsJoinedByString:@"\n"]);
-  SetSetting(@"session.active", [NSString stringWithFormat:@"%lu", (unsigned long)index]);
+  *active = index;
+  return lines;
 }
 
 - (void)scheduleSave {
-  if (_saveTimer) return;
-  __weak PBrowser *weakSelf = self;
-  _saveTimer = [NSTimer scheduledTimerWithTimeInterval:2.0 repeats:NO block:^(NSTimer *timer) {
-    [weakSelf saveSession];
-  }];
+  [PWindows.shared scheduleSave];
+}
+
+#pragma mark - Fenêtre
+
+- (void)newWindow:(id)sender {
+  [PWindows.shared openWindow];
+}
+
+- (void)closeWindow:(id)sender {
+  [_window close];
+}
+
+- (void)windowDidBecomeKey:(NSNotification *)note {
+  PWindows.shared.current = self;
 }
 
 - (void)windowWillClose:(NSNotification *)note {
-  [self saveSession];
+  [PWindows.shared windowClosed:self];
 }
+
+// La fenêtre ne reviendra pas : rien ne doit continuer à jouer ni la garder en mémoire.
+- (void)tearDown {
+  [_sweepTimer invalidate];
+  if (_monitor) [NSEvent removeMonitor:_monitor];
+  if (_screenObserver) [NSNotificationCenter.defaultCenter removeObserver:_screenObserver];
+  [_quick dismiss];
+  [_palette dismiss];
+  [_overlay dismissAnimated:NO];
+  [_inspector close];
+  for (PTab *tab in _tabs) [tab discard];
+  [_webCard.subviews makeObjectsPerformSelector:@selector(removeFromSuperview)];
+  [_layout uninstall];
+  _window.delegate = nil;
+}
+
+- (NSArray<NSURL *> *)reopenableURLs {
+  NSMutableArray<NSURL *> *urls = [_closed mutableCopy];
+  for (PTab *tab in _tabs) {
+    if (tab.url && !tab.showsStartPage && !tab.isPrivate) [urls addObject:tab.url];
+  }
+  return urls;
+}
+
+- (void)adoptClosed:(NSArray<NSURL *> *)urls {
+  [_closed addObjectsFromArray:urls];
+  while (_closed.count > 20) [_closed removeObjectAtIndex:0];
+}
+
+- (BOOL)hasPrivateTab {
+  for (PTab *tab in _tabs) {
+    if (tab.isPrivate) return YES;
+  }
+  return NO;
+}
+
+#ifdef PETREL_DEBUG
+- (void)dealloc {
+  fputs("fenetre liberee\n", stderr);
+}
+#endif
 
 #pragma mark - Vues web
 
@@ -327,7 +359,8 @@ WKUserScript *PrintScript() {
   // Un gestionnaire de contenu par vue : le bloqueur se règle page par page.
   WKUserContentController *content = [[WKUserContentController alloc] init];
   [content addUserScript:PrintScript()];
-  [content addScriptMessageHandler:self name:@"petrelPrint"];
+  // Pas `self` : ce relais est retenu fortement, et garderait en mémoire une fenêtre fermée.
+  [content addScriptMessageHandler:PWindows.shared name:@"petrelPrint"];
   configuration.userContentController = content;
   PWebView *web = [[PWebView alloc] initWithFrame:_webCard.bounds configuration:configuration];
   __weak PBrowser *weakSelf = self;
@@ -351,17 +384,8 @@ WKUserScript *PrintScript() {
   [tab.web loadHTMLString:[_theme startPageHTMLPrivate:tab.isPrivate] baseURL:nil];
 }
 
-// Configuration d'un onglet : les privés partagent un magasin WebKit éphémère (cookies, caches,
-// stockage local en mémoire seulement), créé au premier onglet privé et perdu avec le dernier.
 - (WKWebViewConfiguration *)configurationFor:(PTab *)tab {
-  if (!tab.isPrivate) return _config;
-  if (!_privateConfig) {
-    _privateConfig = [[WKWebViewConfiguration alloc] init];
-    _privateConfig.applicationNameForUserAgent = SafariToken();
-    _privateConfig.preferences.elementFullscreenEnabled = YES;
-    _privateConfig.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
-  }
-  return _privateConfig;
+  return tab.isPrivate ? PWindows.shared.privateConfig : PWindows.shared.config;
 }
 
 // Crée la vue web d'un onglet endormi. `load` : lui faire charger sa dernière page.
@@ -369,7 +393,7 @@ WKUserScript *PrintScript() {
   if (tab.web) return;
   id state = tab.savedState;
   [tab attachWeb:[self makeWebWithConfiguration:[self configurationFor:tab]]];
-  [_blocker applyTo:tab.web.configuration.userContentController url:tab.url];
+  [PWindows.shared.blocker applyTo:tab.web.configuration.userContentController url:tab.url];
   if (!load) return;
   if (tab.showsStartPage) {
     [self loadStartPage:tab];
@@ -486,13 +510,8 @@ WKUserScript *PrintScript() {
   [_tabs removeObjectAtIndex:index];
   [tab discard];
   if (tab == _lastPublic) _lastPublic = nil;
-  if (tab.isPrivate) {
-    BOOL any = NO;
-    for (PTab *other in _tabs) any = any || other.isPrivate;
-    if (!any) _privateConfig = nil;  // plus d'onglet privé : cookies et caches disparaissent
-  }
-  if (_tabs.count == 0) {  // dernier onglet : on ferme la fenêtre, la session repart à neuf
-    [self saveSession];
+  if (tab.isPrivate) [PWindows.shared dropPrivateIfUnused];
+  if (_tabs.count == 0) {  // dernier onglet : on ferme la fenêtre ; si c'était la seule, la session repart à neuf
     [_window close];
     return;
   }
@@ -719,7 +738,7 @@ WKUserScript *PrintScript() {
 }
 
 - (void)offerUpdate:(NSString *)version page:(NSURL *)page {
-  if (_installing) return;
+  if (PWindows.shared.installing) return;
   if (!PCanInstallUpdate()) {
     [self openTab:page select:YES];
     return;
@@ -727,9 +746,9 @@ WKUserScript *PrintScript() {
   NSMutableString *detail = [NSMutableString
       stringWithString:@"Petrel télécharge la version, vérifie sa signature, se remplace puis se relance. "
                         "Tes onglets reviennent."];
-  if (_downloadCenter.activeCount) [detail appendString:@"\n\nLes téléchargements en cours seront interrompus."];
-  for (PTab *tab in _tabs) {
-    if (!tab.isPrivate) continue;
+  if (PWindows.shared.downloads.activeCount) [detail appendString:@"\n\nLes téléchargements en cours seront interrompus."];
+  for (PBrowser *browser in PWindows.shared.all) {
+    if (!browser.hasPrivateTab) continue;
     [detail appendString:@"\n\nLes onglets privés seront fermés."];
     break;
   }
@@ -745,7 +764,7 @@ WKUserScript *PrintScript() {
 }
 
 - (void)installUpdate:(NSString *)version page:(NSURL *)page {
-  _installing = YES;
+  PWindows.shared.installing = YES;
   [self toast:[NSString stringWithFormat:@"Téléchargement de Petrel %@…", version]
        symbol:@"arrow.down.circle"
           top:NO
@@ -754,7 +773,7 @@ WKUserScript *PrintScript() {
   PInstallUpdate(version, ^(NSString *error) {
     PBrowser *self = weakSelf;
     if (!self) return;
-    self->_installing = NO;
+    PWindows.shared.installing = NO;
 #ifdef PETREL_DEBUG
     fprintf(stderr, "maj: %s\n", error ? error.UTF8String : "installée");
 #endif
@@ -892,10 +911,18 @@ WKUserScript *PrintScript() {
 }
 
 - (void)favoritesIconsChanged {
+  [PWindows.shared each:^(PBrowser *browser) { [browser refreshFavoriteIcons]; }];
+}
+
+- (void)refreshFavoriteIcons {
   [_layout favoritesChanged];
 }
 
 - (void)favoritesDidChange {
+  [PWindows.shared each:^(PBrowser *browser) { [browser refreshFavorites]; }];
+}
+
+- (void)refreshFavorites {
   [_layout favoritesChanged];
   [self relayoutAnimated:YES];
   if (_selected) [_layout tabUpdated:_selected];  // l'étoile de la barre d'adresse
@@ -905,21 +932,21 @@ WKUserScript *PrintScript() {
 
 - (void)blockerDidChange {
   for (PTab *tab in _tabs) {
-    if (tab.web) [_blocker applyTo:tab.web.configuration.userContentController url:tab.url];
+    if (tab.web) [PWindows.shared.blocker applyTo:tab.web.configuration.userContentController url:tab.url];
   }
   [_overlay blockerChanged];
   if (_selected) [_layout tabUpdated:_selected];  // le bouclier de la barre d'adresse
 }
 
-- (NSString *)blockerStatus { return _blocker.status; }
-- (NSString *)blockerMode { return _blocker.mode; }
-- (void)setBlockerMode:(NSString *)mode { [_blocker setMode:mode]; }
+- (NSString *)blockerStatus { return PWindows.shared.blocker.status; }
+- (NSString *)blockerMode { return PWindows.shared.blocker.mode; }
+- (void)setBlockerMode:(NSString *)mode { [PWindows.shared.blocker setMode:mode]; }
 
 // Désactive ou réactive le bloqueur sur le site affiché, puis recharge la page.
 - (void)toggleBlockerHere:(id)sender {
   PTab *tab = _selected;
   if (!tab || tab.showsStartPage || !IsHTTP(tab.url)) return;
-  if ([_blocker.mode isEqualToString:kBlockerOff]) {
+  if ([self.blockerMode isEqualToString:kBlockerOff]) {
     [self toast:@"Le bloqueur est désactivé dans les réglages" symbol:@"shield.slash" top:NO action:nil];
     return;
   }
@@ -929,7 +956,7 @@ WKUserScript *PrintScript() {
        symbol:off ? @"shield.slash" : @"shield.lefthalf.filled"
           top:NO
        action:nil];
-  [self blockerDidChange];
+  [PWindows.shared each:^(PBrowser *browser) { [browser blockerDidChange]; }];
   [tab.web reload];
 }
 
@@ -1086,8 +1113,8 @@ WKUserScript *PrintScript() {
   [operation runOperationModalForWindow:_window delegate:nil didRunSelector:NULL contextInfo:nil];
 }
 
-- (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message {
-  if (![message.name isEqualToString:@"petrelPrint"] || message.webView != _selected.web) return;
+- (void)printRequestedBy:(WKWebView *)web {
+  if (web != _selected.web) return;
   // Une page ne peut pas enchaîner les boîtes d'impression.
   if (_lastPagePrint && -_lastPagePrint.timeIntervalSinceNow < 5) return;
   _lastPagePrint = NSDate.date;
@@ -1154,6 +1181,10 @@ WKUserScript *PrintScript() {
 }
 
 - (void)applyZoomEverywhere {
+  [PWindows.shared each:^(PBrowser *browser) { [browser applyZoomHere]; }];
+}
+
+- (void)applyZoomHere {
   for (PTab *tab in _tabs) [self applyZoom:tab url:tab.web.URL];
   if (_selected) [_layout tabUpdated:_selected];
 }
@@ -1255,12 +1286,17 @@ WKUserScript *PrintScript() {
 }
 
 - (void)setTheme:(PTheme *)theme animated:(BOOL)animated {
-  if (!theme || theme == _theme) return;
+  if (!theme) return;
+  SetSetting(@"theme", theme.identifier);
+  [PWindows.shared each:^(PBrowser *browser) { [browser adoptTheme:theme animated:animated]; }];
+}
+
+- (void)adoptTheme:(PTheme *)theme animated:(BOOL)animated {
+  if (theme == _theme) return;
   NSImageView *old = animated ? [self snapshotOfView:_chromeHost] : nil;
   if (old) [_root addSubview:old positioned:NSWindowAbove relativeTo:_chromeHost];
 
   _theme = theme;
-  SetSetting(@"theme", theme.identifier);
   [self applyThemeEverywhere];
   for (PTab *tab in _tabs) {
     if (tab.web && tab.showsStartPage) [self loadStartPage:tab];
@@ -1271,12 +1307,17 @@ WKUserScript *PrintScript() {
 - (void)setLayoutIdentifier:(NSString *)identifier animated:(BOOL)animated {
   BOOL known = NO;
   for (NSDictionary *entry in PLayout.catalog) known |= [entry[@"id"] isEqualToString:identifier];
-  if (!known || ([identifier isEqualToString:_layoutIdentifier] && _layout)) return;
+  if (!known) return;
+  SetSetting(@"layout", identifier);
+  [PWindows.shared each:^(PBrowser *browser) { [browser adoptLayout:identifier animated:animated]; }];
+}
+
+- (void)adoptLayout:(NSString *)identifier animated:(BOOL)animated {
+  if ([identifier isEqualToString:_layoutIdentifier] && _layout) return;
 
   PLayout *old = _layout;
   NSView *oldContainer = old.container;
   _layoutIdentifier = [identifier copy];
-  SetSetting(@"layout", identifier);
   _layout = [PLayout layoutWithIdentifier:identifier browser:self];
   [_layout installIn:_chromeHost];
   NSView *container = _layout.container;
@@ -1298,6 +1339,10 @@ WKUserScript *PrintScript() {
 - (void)setStyle:(NSString *)kind choice:(NSString *)choice {
   if (kind.length) SetSetting([@"ui." stringByAppendingString:kind], choice);
   ReloadStyle();
+  [PWindows.shared each:^(PBrowser *browser) { [browser rebuildChrome]; }];
+}
+
+- (void)rebuildChrome {
   PLayout *old = _layout;
   NSView *oldContainer = old.container;
   _layout = [PLayout layoutWithIdentifier:_layoutIdentifier browser:self];
@@ -1408,7 +1453,7 @@ WKUserScript *PrintScript() {
   }
   if (action == @selector(printPage:)) return _selected.web && (!_selected.showsStartPage || _selected.internalPage);
   if (action == @selector(toggleBlockerHere:)) {
-    BOOL page = _selected && !_selected.showsStartPage && IsHTTP(_selected.url) && ![_blocker.mode isEqualToString:kBlockerOff];
+    BOOL page = _selected && !_selected.showsStartPage && IsHTTP(_selected.url) && ![self.blockerMode isEqualToString:kBlockerOff];
     BOOL off = page && petrel_blocker_site_allowed(_selected.url.absoluteString.UTF8String);
     item.state = page && !off ? NSControlStateValueOn : NSControlStateValueOff;
     return page;
@@ -1460,7 +1505,7 @@ WKUserScript *PrintScript() {
     return;
   }
   if (!url || IsWebScheme(scheme)) {
-    if (action.targetFrame.isMainFrame) [_blocker applyTo:web.configuration.userContentController url:url];
+    if (action.targetFrame.isMainFrame) [PWindows.shared.blocker applyTo:web.configuration.userContentController url:url];
     handler(WKNavigationActionPolicyAllow);
     return;
   }
@@ -1601,12 +1646,12 @@ WKUserScript *PrintScript() {
 #pragma mark - Téléchargements
 
 - (void)webView:(WKWebView *)web navigationAction:(WKNavigationAction *)action didBecomeDownload:(WKDownload *)download {
-  download.delegate = self;
+  download.delegate = PWindows.shared;
   [self downloadStartedIn:web download:download];
 }
 
 - (void)webView:(WKWebView *)web navigationResponse:(WKNavigationResponse *)response didBecomeDownload:(WKDownload *)download {
-  download.delegate = self;
+  download.delegate = PWindows.shared;
   [self downloadStartedIn:web download:download];
 }
 
@@ -1623,53 +1668,16 @@ WKUserScript *PrintScript() {
   [self scheduleSave];
 }
 
-- (void)download:(WKDownload *)download
-    decideDestinationUsingResponse:(NSURLResponse *)response
-                 suggestedFilename:(NSString *)suggestedFilename
-                 completionHandler:(void (^)(NSURL *))handler {
-  NSURL *folder = [NSFileManager.defaultManager URLsForDirectory:NSDownloadsDirectory inDomains:NSUserDomainMask].firstObject;
-  NSString *name = suggestedFilename.lastPathComponent.length ? suggestedFilename.lastPathComponent : @"téléchargement";
-  NSString *stem = name.stringByDeletingPathExtension, *ext = name.pathExtension;
-  NSURL *destination = [folder URLByAppendingPathComponent:name];
-  for (int n = 2; [NSFileManager.defaultManager fileExistsAtPath:destination.path]; n++) {
-    NSString *numbered = ext.length ? [NSString stringWithFormat:@"%@ %d.%@", stem, n, ext]
-                                    : [NSString stringWithFormat:@"%@ %d", stem, n];
-    destination = [folder URLByAppendingPathComponent:numbered];
-  }
-  PTab *source = download.webView ? [self tabForWebView:download.webView] : nil;
-  NSString *origin = response.URL.absoluteString ?: @"";
-  [_downloadCenter begin:download file:destination origin:origin isPrivate:source.isPrivate];
-  [self showDownloads];  // le panneau annonce le début et suit la progression
-  handler(destination);
-}
-
-- (void)downloadDidFinish:(WKDownload *)download {
-  PDownloadItem *item = [_downloadCenter finish:download];
-  if (!item) return;
-  if (!Headless())  // fait sauter la pile Téléchargements du Dock
-    [NSDistributedNotificationCenter.defaultCenter postNotificationName:@"com.apple.DownloadFileFinished"
-                                                               object:item.file.path];
-  if (_downloadsPanel.showing) return;
-  NSURL *file = item.file;
-  [self toast:[NSString stringWithFormat:@"Téléchargé : %@", file.lastPathComponent]
-       symbol:@"arrow.down.circle"
-          top:NO
-       action:^{ [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[ file ]]; }];
-}
-
-- (void)download:(WKDownload *)download didFailWithError:(NSError *)error resumeData:(NSData *)resumeData {
-  PDownloadItem *item = [_downloadCenter fail:download];
-  if (item && item.state == PDownloadFailed && !_downloadsPanel.showing) {
-    [self toast:@"Échec du téléchargement" symbol:@"exclamationmark.triangle" top:NO action:nil];
-  }
-}
-
 #pragma mark - Panneau des téléchargements
 
 - (void)showDownloads {
   [_downloadsPanel applyTheme:_theme];
   [_downloadsPanel presentInView:_root];
   [self relayoutAnimated:NO];
+}
+
+- (BOOL)downloadsShowing {
+  return _downloadsPanel.showing;
 }
 
 - (void)toggleDownloads:(id)sender {
@@ -1882,7 +1890,7 @@ static void CollectViews(NSView *root, NSString *className, NSMutableArray<NSVie
     NSTimeInterval delay = [[entry substringToIndex:eq.location] doubleValue];
     NSString *command = [entry substringFromIndex:NSMaxRange(eq)];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-      [self runDebugCommand:command];
+      [PWindows.shared.current runDebugCommand:command];
     });
   }
 }
@@ -1932,6 +1940,21 @@ static void CollectViews(NSView *root, NSString *className, NSMutableArray<NSVie
     for (PTab *tab in [_tabs copy]) {
       if (tab != _selected) [tab discard];
     }
+  } else if ([name isEqualToString:@"vers"]) {  // vers:N : comme un clic sur la N-ième fenêtre
+    NSArray<PBrowser *> *all = PWindows.shared.all;
+    if ((NSUInteger)arg.integerValue < all.count) PWindows.shared.current = all[(NSUInteger)arg.integerValue];
+  } else if ([name isEqualToString:@"fenetres"]) {
+    NSMutableString *out = [NSMutableString string];
+    for (PBrowser *browser in PWindows.shared.all) {
+      [out appendFormat:@"fenetre%@ theme=%@ disposition=%@ cadre=%@ :", browser == PWindows.shared.current ? @"*" : @"",
+                        browser.theme.identifier, browser.layoutIdentifier, NSStringFromRect(browser.window.frame)];
+      for (PTab *tab in browser.tabs) {
+        [out appendFormat:@" %@%@", tab == browser.selected ? @"*" : @"",
+                          tab.url.path.lastPathComponent ?: (tab.isPrivate ? @"(privé)" : @"(accueil)")];
+      }
+      [out appendString:@"\n"];
+    }
+    fputs(out.UTF8String, stderr);
   } else if ([name isEqualToString:@"dump"]) {
     NSMutableString *out = [NSMutableString stringWithString:@"-- onglets\n"];
     for (PTab *tab in _tabs) {
@@ -1967,7 +1990,8 @@ static void CollectViews(NSView *root, NSString *className, NSMutableArray<NSVie
     [_selected.web evaluateJavaScript:arg completionHandler:nil];
   } else if ([name isEqualToString:@"dlcancel"]) {  // dlcancel:N (N-ième de la liste)
     NSUInteger i = (NSUInteger)arg.integerValue;
-    if (i < _downloadCenter.items.count) [_downloadCenter cancel:_downloadCenter.items[i]];
+    PDownloadCenter *center = PWindows.shared.downloads;
+    if (i < center.items.count) [center cancel:center.items[i]];
   } else if ([name isEqualToString:@"downloads"]) {
     [self toggleDownloads:nil];
   } else if ([name isEqualToString:@"inspect"]) {
@@ -1989,7 +2013,7 @@ static void CollectViews(NSView *root, NSString *className, NSMutableArray<NSVie
   } else if ([name isEqualToString:@"shield"]) {
     [self toggleBlockerHere:nil];
   } else if ([name isEqualToString:@"blocker"]) {  // blocker:off | light | full
-    [_blocker setMode:arg];
+    [self setBlockerMode:arg];
   } else if ([name isEqualToString:@"eval"]) {  // eval:code : écrit le résultat sur la sortie d'erreur
     [_selected.web evaluateJavaScript:arg completionHandler:^(id value, NSError *error) {
       fprintf(stderr, "eval: %s\n", [NSString stringWithFormat:@"%@", error ? error.localizedDescription : value].UTF8String);

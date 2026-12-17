@@ -1,6 +1,7 @@
 // Petrel : application (menus, cycle de vie) et point d'entrée appelé par Rust.
 
 #import "browser.h"
+#import "windows.h"
 #import "layouts.h"
 
 namespace {
@@ -32,13 +33,13 @@ constexpr NSEventModifierFlags kCtrlShift = NSEventModifierFlagControl | NSEvent
 @end
 
 @implementation PApp {
-  PBrowser *_browser;
+  PMenuTarget *_menus;  // les éléments de menu ne retiennent pas leur cible
   NSMutableArray<NSURL *> *_pending;
 }
 
 - (instancetype)init {
   if ((self = [super init])) {
-    _browser = [[PBrowser alloc] init];
+    _menus = [[PMenuTarget alloc] init];
     _pending = [NSMutableArray array];
   }
   return self;
@@ -46,13 +47,13 @@ constexpr NSEventModifierFlags kCtrlShift = NSEventModifierFlagControl | NSEvent
 
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
   [self buildMenus];
-  [_browser start];
-  if (_pending.count) [_browser openURLs:_pending];
+  [PWindows.shared start];
+  if (_pending.count) [PWindows.shared openURLs:_pending];
   _pending = nil;
   if (!petrel::Headless()) [NSApp activateIgnoringOtherApps:YES];
 #ifdef PETREL_DEBUG
   NSString *script = NSProcessInfo.processInfo.environment[@"PETREL_SCRIPT"];
-  if (script.length) [_browser runDebugScript:script];
+  if (script.length) [PWindows.shared.current runDebugScript:script];
 #endif
 }
 
@@ -60,18 +61,19 @@ constexpr NSEventModifierFlags kCtrlShift = NSEventModifierFlagControl | NSEvent
   if (_pending) {
     [_pending addObjectsFromArray:urls];
   } else {
-    [_browser openURLs:urls];
+    [PWindows.shared openURLs:urls];
   }
 }
 
 - (void)applicationWillTerminate:(NSNotification *)note {
-  [_browser saveSession];
+  [PWindows.shared quit];
   petrel_history_flush();
   petrel_launch_end();  // fermeture normale : le prochain lancement ne verra pas de plantage
 }
 
+// Une fenêtre réduite dans le Dock n'est pas « visible » : on ne quitte que si la dernière a été fermée.
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)app {
-  return YES;
+  return PWindows.shared.lastWindowClosed;
 }
 
 - (BOOL)applicationSupportsSecureRestorableState:(NSApplication *)app {
@@ -79,7 +81,7 @@ constexpr NSEventModifierFlags kCtrlShift = NSEventModifierFlagControl | NSEvent
 }
 
 - (void)buildMenus {
-  PBrowser *b = _browser;
+  id b = _menus;
   NSMenu *bar = [[NSMenu alloc] init];
 
   NSMenu *app = AddMenu(bar, @"Petrel");
@@ -95,10 +97,12 @@ constexpr NSEventModifierFlags kCtrlShift = NSEventModifierFlagControl | NSEvent
   AddItem(app, @"Quitter Petrel", @selector(terminate:), @"q");
 
   NSMenu *file = AddMenu(bar, @"Fichier");
+  AddItem(file, @"Nouvelle fenêtre", @selector(newWindow:), @"n", b);
   AddItem(file, @"Nouvel onglet", @selector(newTab:), @"t", b);
   AddItem(file, @"Nouvel onglet privé", @selector(newPrivateTab:), @"n", b, kCmdShift);
   AddItem(file, @"Fermer l’onglet", @selector(closeCurrentTab:), @"w", b);
   AddItem(file, @"Rouvrir l’onglet fermé", @selector(reopenClosedTab:), @"t", b, kCmdShift);
+  AddItem(file, @"Fermer la fenêtre", @selector(closeWindow:), @"w", b, kCmdShift);
   [file addItem:NSMenuItem.separatorItem];
   AddItem(file, @"Ouvrir l’adresse", @selector(focusAddress:), @"l", b);
   AddItem(file, @"Palette de commandes", @selector(showPalette:), @"k", b);
@@ -188,6 +192,7 @@ constexpr NSEventModifierFlags kCtrlShift = NSEventModifierFlagControl | NSEvent
 extern "C" int petrel_run(void) {
   @autoreleasepool {
     NSApplication *app = [NSApplication sharedApplication];
+    NSWindow.allowsAutomaticWindowTabbing = NO;  // Petrel a déjà ses onglets
     app.activationPolicy =
         petrel::Headless() ? NSApplicationActivationPolicyProhibited : NSApplicationActivationPolicyRegular;
     PApp *delegate = [[PApp alloc] init];

@@ -6,6 +6,7 @@ Un navigateur macOS minimal. Cœur en Rust, coque en Objective-C++, rendu par le
 pas de moteur embarqué, donc une application d'environ 3 Mo (Apple Silicon et Intel) et peu de mémoire.
 
 - **Adresse entière** dans la barre, le domaine mis en avant.
+- **Plusieurs fenêtres** (⌘N), rouvertes au lancement suivant.
 - **Onglets** qui s'endorment quand on ne s'en sert plus (déchargés après 10 minutes par défaut), et
   **onglets épinglés**.
 - **Bloqueur de publicités et de pisteurs**, désactivable site par site.
@@ -46,6 +47,7 @@ Apple Silicon et Intel, macOS 13 ou plus.
 | | |
 |---|---|
 | ⌘T · ⌘⇧N · ⌘W · ⌘⇧T | nouvel onglet · onglet privé · fermer · rouvrir |
+| ⌘N · ⇧⌘W | nouvelle fenêtre · fermer la fenêtre |
 | ⌘L · ⌘K · ⇧⌘C | adresse · palette de commandes · copier l'adresse |
 | ⌘ + clic · ⇧⌘ + clic | ouvrir le lien dans un nouvel onglet · et y aller |
 | ⌘F · ⌘G · ⇧⌘G | rechercher dans la page · suivant · précédent |

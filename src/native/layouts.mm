@@ -117,7 +117,7 @@ static CGFloat ClassicToolbar() { return S(44); }
 }
 
 - (void)build {
-  PBrowser *browser = self.browser;
+  __weak PBrowser *browser = self.browser;  // les blocs ne doivent pas retenir leur fenêtre
   _list = [[PTabListView alloc] initWithFrame:NSZeroRect style:PTabStyleChip];
   _list.host = browser;
   _plus = Button(browser, @"plus", @"Nouvel onglet", @selector(newTab:));
@@ -225,7 +225,7 @@ static CGFloat ClassicToolbar() { return S(44); }
 static CGFloat PanelWidth() { return S(256); }
 
 - (void)build {
-  PBrowser *browser = self.browser;
+  __weak PBrowser *browser = self.browser;  // les blocs ne doivent pas retenir leur fenêtre
   _collapsed = [Setting(@"sidebar.collapsed") isEqualToString:@"1"];
 
   _panel = [[PFlippedView alloc] init];
@@ -371,7 +371,7 @@ static CGFloat PillHeight() { return S(46); }
 }
 
 - (void)build {
-  PBrowser *browser = self.browser;
+  __weak PBrowser *browser = self.browser;  // les blocs ne doivent pas retenir leur fenêtre
   _title = TitleLabel();
   _progress = [[PProgressLine alloc] init];
   _gear = Button(browser, @"gearshape", @"Réglages", @selector(toggleQuickSettings:));

@@ -38,7 +38,8 @@ Rust (`src/`) :
 
 Objective-C++ (`src/native/`) :
 - `tab` : un onglet ; sans vue web quand il dort (déchargé après N minutes, 10 par défaut).
-- `browser` : fenêtre, onglets, navigation, thème, disposition, session, téléchargements, mises à jour.
+- `windows` : ce qui n'existe qu'une fois (réglages WebKit, bloqueur, téléchargements, session, cible des menus).
+- `browser` : une fenêtre : onglets, navigation, thème, disposition, mises à jour.
 - `layouts` : Classique, Latéral (repliable), Îlot (pilule qui se cache), Zen (palette ⌘K).
 - `favorites`, `find` (⌘F), `downloads` (modèle + panneau ⇧⌘J), `update` (requête réseau).
 - `keepass` (clé de la barre, scripts de remplissage), `quick` (réglages rapides sous la roue), `blocker` (listes et `WKContentRuleList`), `inspector` (panneau), `installer` (mise à jour), `webview`.
@@ -61,6 +62,15 @@ Objective-C++ (`src/native/`) :
 - Les builds de débogage lisent `PETREL_SCRIPT` (`2=layout:zen;4=palette:rust`) pour piloter l'app, et
   `PETREL_UPDATE_URL`, `PETREL_UPDATE_BASE` et `PETREL_UPDATE_KEY` pour tester la mise à jour contre un
   serveur local. `PETREL_HEADLESS=1` : aucune fenêtre, pas d'icône dans le Dock (tests).
+
+## Fenêtres
+- Une fenêtre = un `PBrowser`. Onglets, panneaux et inspecteur sont à elle ; thème, disposition, style, zoom,
+  favoris, bloqueur, téléchargements et navigation privée sont communs.
+- Session : les onglets de chaque fenêtre, séparées par une ligne vide (`session.active` : un numéro par
+  fenêtre, `session.window` : celle devant). Une session d'avant n'a pas de ligne vide : une seule fenêtre.
+- En quittant, AppKit ferme les fenêtres une à une : la session est écrite avant, puis figée.
+- Fermer une fenêtre parmi d'autres l'oublie ; ⇧⌘T rouvre ses onglets dans la fenêtre restante.
+- Une fenêtre fermée doit quitter la mémoire : rien de ce qu'elle possède (bloc, relais WebKit) ne la retient.
 
 ## Bloqueur
 - Trois modes (`blocker.mode`) : `full` (défaut, listes téléchargées + embarquée), `light` (embarquée),
@@ -146,6 +156,8 @@ Objective-C++ (`src/native/`) :
 - Hors navigation privée, tout ce qui se charge entre dans l'historique (recherches Google comprises).
 - Pas d'extensions. Mots de passe : KeePassXC seulement. Un seul thème et une seule disposition à la fois.
 - Application signée « ad hoc », non notarisée.
+- Seule la première fenêtre retrouve sa taille et sa place au lancement ; les autres se posent à côté.
+- Un onglet ne passe pas d'une fenêtre à l'autre.
 - Gestes de souris testés par événements injectés dans les vues, pas par une vraie main.
 
 ## Suite proposée

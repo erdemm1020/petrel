@@ -107,6 +107,14 @@ inline NSString *PublicAddress(NSString *address) {
   return parts.string ?: @"";
 }
 
+// WebKit n'ajoute pas « Version/x Safari/y » au User-Agent d'une app embarquée, et Google répond alors par
+// sa page « HTML de base ». On annonce la version réelle de Safari.
+inline NSString *SafariToken() {
+  NSURL *safari = [NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:@"com.apple.Safari"];
+  NSString *version = [NSBundle bundleWithURL:safari].infoDictionary[@"CFBundleShortVersionString"];
+  return [NSString stringWithFormat:@"Version/%@ Safari/605.1.15", version.length ? version : @"18.0"];
+}
+
 inline bool Headless() {
 #ifdef PETREL_DEBUG
   static const bool on = getenv("PETREL_HEADLESS") != nullptr;

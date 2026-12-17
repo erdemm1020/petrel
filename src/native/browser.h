@@ -9,7 +9,7 @@
 @class PLayout;
 
 @interface PBrowser : NSObject <PTabDelegate, PTabListHost, WKNavigationDelegate, WKUIDelegate,
-                                WKDownloadDelegate, WKScriptMessageHandler, NSWindowDelegate,
+                                NSWindowDelegate,
                                 NSMenuItemValidation>
 @property(nonatomic, readonly) NSWindow *window;
 @property(nonatomic, readonly) NSView *root;
@@ -18,9 +18,34 @@
 @property(nonatomic, readonly) PTheme *theme;
 @property(nonatomic, readonly, copy) NSString *layoutIdentifier;
 
-- (void)start;
-- (void)saveSession;
+// Vie de la fenêtre, menée par PWindows.
+- (void)openWithSession:(NSArray<NSString *> *)lines
+                 active:(NSInteger)active
+                 launch:(int)launch
+                  first:(BOOL)first
+                 beside:(NSWindow *)beside;
+- (void)presentWindow;
+- (void)tearDown;
+- (NSArray<NSString *> *)sessionLines:(NSUInteger *)active;
+- (NSArray<NSURL *> *)reopenableURLs;
+- (void)adoptClosed:(NSArray<NSURL *> *)urls;
+@property(nonatomic, readonly) BOOL hasPrivateTab;
+- (void)newWindow:(id)sender;    // ⌘N
+- (void)closeWindow:(id)sender;  // ⇧⌘W
+// Un choix commun a changé : cette fenêtre le suit.
+- (void)adoptTheme:(PTheme *)theme animated:(BOOL)animated;
+- (void)adoptLayout:(NSString *)identifier animated:(BOOL)animated;
+- (void)rebuildChrome;
+- (void)applyZoomHere;
+- (void)refreshFavorites;
+- (void)refreshFavoriteIcons;
+- (void)blockerDidChange;
+- (void)downloadsChanged;
+- (void)showDownloads;
+@property(nonatomic, readonly) BOOL downloadsShowing;
+- (PTab *)tabForWebView:(WKWebView *)web;
 - (void)openURLs:(NSArray<NSURL *> *)urls;
+- (void)printRequestedBy:(WKWebView *)web;  // la page a appelé window.print()
 
 // Onglets.
 - (PTab *)openTab:(NSURL *)url private:(BOOL)priv select:(BOOL)select;
@@ -88,6 +113,7 @@
 - (void)setBlockerMode:(NSString *)mode;
 
 #ifdef PETREL_DEBUG
+- (void)runDebugCommand:(NSString *)command;
 - (void)runDebugScript:(NSString *)script;  // builds de débogage seulement
 #endif
 @end

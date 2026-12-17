@@ -183,7 +183,7 @@ BOOL Matches(NSString *haystack, NSString *query) {
 #pragma mark - Contenu
 
 - (NSArray<PPaletteItem *> *)commands {
-  PBrowser *browser = _browser;
+  __weak PBrowser *browser = _browser;  // les lignes gardent ces blocs : sans « weak », la fenêtre ne partirait pas
   NSMutableArray<PPaletteItem *> *list = [NSMutableArray array];
   void (^add)(NSString *, NSString *, NSString *, void (^)(void)) =
       ^(NSString *title, NSString *subtitle, NSString *symbol, void (^action)(void)) {
@@ -195,6 +195,8 @@ BOOL Matches(NSString *haystack, NSString *query) {
         [list addObject:item];
       };
   add(@"Nouvel onglet", @"⌘T", @"plus", ^{ [browser newTab:nil]; });
+  add(@"Nouvelle fenêtre", @"⌘N", @"macwindow.badge.plus", ^{ [browser newWindow:nil]; });
+  add(@"Fermer la fenêtre", @"⇧⌘W", @"xmark.rectangle", ^{ [browser closeWindow:nil]; });
   add(@"Nouvel onglet privé", @"⌘⇧N", @"eye.slash", ^{ [browser newPrivateTab:nil]; });
   add(@"Fermer l’onglet", @"⌘W", @"xmark", ^{ [browser closeCurrentTab:nil]; });
   add(@"Épingler ou détacher l’onglet", @"Onglets", @"pin", ^{ [browser togglePinCurrent:nil]; });
@@ -228,7 +230,7 @@ BOOL Matches(NSString *haystack, NSString *query) {
 }
 
 - (NSArray<PPaletteItem *> *)itemsForQuery:(NSString *)raw {
-  PBrowser *browser = _browser;
+  __weak PBrowser *browser = _browser;  // les lignes gardent ces blocs : sans « weak », la fenêtre ne partirait pas
   NSString *query = [raw stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
   NSMutableArray<PPaletteItem *> *items = [NSMutableArray array];
 
