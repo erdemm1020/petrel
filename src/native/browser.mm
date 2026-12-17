@@ -439,6 +439,14 @@ WKUserScript *PrintScript() {
   return tab;
 }
 
+// Un lien ouvert à côté : l'onglet charge tout de suite, et reste privé si la page l'était.
+- (void)openLink:(NSURLRequest *)request from:(WKWebView *)web select:(BOOL)select {
+  PTab *tab = [self openTab:request.URL private:[self tabForWebView:web].isPrivate select:NO];
+  [self wake:tab load:NO];
+  [tab.web loadRequest:request];  // la requête d'origine : le site reçoit son « Referer »
+  if (select) [self selectTab:tab];
+}
+
 - (void)selectTab:(PTab *)tab {
   if (!tab || ![_tabs containsObject:tab]) return;
   if (tab == _selected) {
@@ -1396,6 +1404,13 @@ WKUserScript *PrintScript() {
     handler(WKNavigationActionPolicyDownload);
     return;
   }
+  // ⌘+clic sur un lien : nouvel onglet sans quitter la page. Avec ⇧, on y va.
+  if (action.navigationType == WKNavigationTypeLinkActivated && (action.modifierFlags & NSEventModifierFlagCommand) &&
+      IsWebScheme(scheme)) {
+    handler(WKNavigationActionPolicyCancel);
+    [self openLink:action.request from:web select:(action.modifierFlags & NSEventModifierFlagShift) != 0];
+    return;
+  }
   if (!url || IsWebScheme(scheme)) {
     if (action.targetFrame.isMainFrame) [_blocker applyTo:web.configuration.userContentController url:url];
     handler(WKNavigationActionPolicyAllow);
@@ -1845,10 +1860,10 @@ static void CollectViews(NSView *root, NSString *className, NSMutableArray<NSVie
       if (tab != _selected) [tab discard];
     }
   } else if ([name isEqualToString:@"dump"]) {
-    NSMutableString *out = [NSMutableString string];
+    NSMutableString *out = [NSMutableString stringWithString:@"-- onglets\n"];
     for (PTab *tab in _tabs) {
-      [out appendFormat:@"%@ dormant=%d title=%@ url=%@\n", tab == _selected ? @"*" : @" ", tab.dormant,
-                        tab.displayTitle, tab.url.absoluteString ?: @"(accueil)"];
+      [out appendFormat:@"%@ dormant=%d prive=%d title=%@ url=%@\n", tab == _selected ? @"*" : @" ", tab.dormant,
+                        tab.isPrivate, tab.displayTitle, tab.url.absoluteString ?: @"(accueil)"];
     }
     fputs(out.UTF8String, stderr);
   } else if ([name isEqualToString:@"type"]) {  // type:texte : saisie dans la barre d'adresse
@@ -1918,18 +1933,27 @@ static void CollectViews(NSView *root, NSString *className, NSMutableArray<NSVie
     [self toggleFavorite:nil];
   } else if ([name isEqualToString:@"quit"]) {
     [NSApp terminate:nil];
-  } else if ([name isEqualToString:@"dblclick"] || [name isEqualToString:@"click"]) {  // x,y depuis le haut à gauche
+  } else if ([name hasSuffix:@"click"]) {  // click, dblclick, webclick, cmdclick, cmdshiftclick : x,y depuis le haut à gauche
     NSArray<NSString *> *xy = [arg componentsSeparatedByString:@","];
     if (xy.count != 2) return;
     NSPoint point = NSMakePoint(xy[0].doubleValue, NSHeight(_window.frame) - xy[1].doubleValue);
-    NSInteger clicks = [name isEqualToString:@"click"] ? 1 : 2;
+    NSInteger clicks = [name isEqualToString:@"dblclick"] ? 2 : 1;
+    NSEventModifierFlags keys = 0;
+    if ([name hasPrefix:@"cmd"]) keys |= NSEventModifierFlagCommand;
+    if ([name containsString:@"shift"]) keys |= NSEventModifierFlagShift;
     for (NSNumber *number in @[ @(NSEventTypeLeftMouseDown), @(NSEventTypeLeftMouseUp) ]) {
       NSEventType type = (NSEventType)number.unsignedIntegerValue;
-      [NSApp postEvent:[NSEvent mouseEventWithType:type location:point modifierFlags:0
+      NSEvent *event = [NSEvent mouseEventWithType:type location:point modifierFlags:keys
                                          timestamp:NSProcessInfo.processInfo.systemUptime
                                       windowNumber:_window.windowNumber context:nil eventNumber:0
-                                        clickCount:clicks pressure:1]
-               atStart:NO];
+                                        clickCount:clicks pressure:1];
+      if (![name hasPrefix:@"web"] && ![name hasPrefix:@"cmd"]) {
+        [NSApp postEvent:event atStart:NO];
+      } else if (type == NSEventTypeLeftMouseDown) {  // la fenêtre cachée ne relaie pas jusqu'à la page
+        [_selected.web mouseDown:event];
+      } else {
+        [_selected.web mouseUp:event];
+      }
     }
   } else if ([name isEqualToString:@"panel"]) {
     fprintf(stderr, "panneau=%d\n", _quick.showing);
