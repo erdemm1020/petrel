@@ -88,6 +88,9 @@ Objective-C++ (`src/native/`) :
   libéré avec le dernier. Hors session, historique, icônes, favoris, téléchargements enregistrés.
 - **⌘ + clic sur un lien** : la navigation est annulée et rejouée dans un onglet en fin de barre, chargé
   tout de suite et privé si la page l'est. Avec ⇧, on y va. Un clic fabriqué par la page ne porte pas ⌘.
+- **Attraper la fenêtre** : elle est déclarée fixe (`movable = NO`), sinon macOS la déplace aussi quand on
+  tire le titre ou l'icône d'un onglet, qui ne sont pas la vue de l'onglet. La coque lance elle-même le
+  déplacement (`performWindowDragWithEvent:`) sur les seules parties vides.
 - **Double-clic sur le haut de la fenêtre** (partie vide) : agrandit ou réduit selon le réglage de macOS,
   comme ailleurs. La barre de titre est recouverte par nos vues, donc la coque s'en charge elle-même.
 - **Zoom** : appliqué à chaque page quand elle s'affiche (`pageZoom`). ⌘+ / ⌘− retiennent le site (jamais

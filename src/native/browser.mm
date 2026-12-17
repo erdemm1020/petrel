@@ -205,11 +205,21 @@ WKUserScript *PrintScript() {
   _window.releasedWhenClosed = NO;
   _window.titlebarAppearsTransparent = YES;
   _window.titleVisibility = NSWindowTitleHidden;
-  _window.movableByWindowBackground = YES;
+  // AppKit ne déplace jamais la fenêtre : il le ferait aussi depuis le titre ou l'icône d'un onglet.
+  // Nous le demandons nous-mêmes, sur les seules parties vides (filterEvent:).
+  _window.movable = NO;
   _window.minSize = NSMakeSize(900, 680);
   _window.delegate = self;
   [_window center];
   if (!Headless()) _window.frameAutosaveName = @"PetrelMainWindow";
+  // Une fenêtre fixe pour AppKit n'est pas ramenée quand son écran disparaît.
+  __weak NSWindow *weakWindow = _window;
+  [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidChangeScreenParametersNotification
+                                                  object:nil
+                                                   queue:NSOperationQueue.mainQueue
+                                              usingBlock:^(NSNotification *note) {
+    if (!weakWindow.screen) [weakWindow center];
+  }];
   __weak PBrowser *weakTitle = self;
   [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown | NSEventMaskKeyDown
                                         handler:^NSEvent *(NSEvent *event) {
@@ -938,8 +948,11 @@ WKUserScript *PrintScript() {
     NSView *hit = [_window.contentView.superview hitTest:event.locationInWindow];
     if (![hit isDescendantOf:_quick] && hit != _quick.anchor) [_quick dismiss];
   }
+  if (event.type != NSEventTypeLeftMouseDown || ![self emptySpot:event.locationInWindow]) return event;
   // Consommé : AppKit ne doit pas agrandir la fenêtre une seconde fois.
-  return event.clickCount == 2 && [self doubleClickedBar:event] ? nil : event;
+  if (event.clickCount == 2) return [self doubleClickedBar:event] ? nil : event;
+  [self dragWindow:event];
+  return nil;
 }
 
 - (void)toggleQuickSettings:(id)sender {
@@ -951,18 +964,19 @@ WKUserScript *PrintScript() {
   [_quick showIn:_root anchor:[sender isKindOfClass:NSView.class] ? sender : nil];
 }
 
-#pragma mark - Double-clic sur la barre
+#pragma mark - Attraper la fenêtre, double-clic sur la barre
 
-// Un double-clic sur une partie vide du haut de la fenêtre fait ce qu'il fait dans les autres
-// applications : agrandir (ou réduire, selon Réglages Système > Bureau et Dock).
-- (BOOL)doubleClickedBar:(NSEvent *)event {
-  static const CGFloat kBarHeight = 90;  // onglets et barre d'adresse
-  if (event.window != _window || (_window.styleMask & NSWindowStyleMaskFullScreen)) return NO;
+// Le décor seul : les fonds, le châssis et la barre de titre. Jamais un bouton, un onglet, un favori,
+// l'adresse, la page ou un panneau, ni le bord qui sert à redimensionner.
+- (BOOL)emptySpot:(NSPoint)point {
+  static const CGFloat kResizeEdge = 8;
   NSView *frame = _window.contentView.superview;
-  if (NSHeight(frame.bounds) - event.locationInWindow.y > S(kBarHeight)) return NO;
-  NSView *hit = [frame hitTest:event.locationInWindow];
-  // Seulement le décor : les fonds, le châssis et la barre de titre, jamais un bouton, un onglet,
-  // l'adresse, la page ou un panneau.
+  if ((_window.styleMask & NSWindowStyleMaskFullScreen) ||
+      !NSPointInRect(point, NSInsetRect(frame.bounds, kResizeEdge, kResizeEdge))) {
+    return NO;
+  }
+  NSView *hit = [frame hitTest:point];
+  if (hit == _overlay) return YES;  // le voile autour du tutoriel et des réglages
   if ([hit isDescendantOf:_root] && hit != _root && ![hit isDescendantOf:_background] &&
       ![hit isDescendantOf:_chromeHost]) {
     return NO;
@@ -971,6 +985,24 @@ WKUserScript *PrintScript() {
     if ([view isKindOfClass:NSButton.class]) return NO;
     if (view != _root && [view isDescendantOf:_root] && !view.mouseDownCanMoveWindow) return NO;
   }
+  return YES;
+}
+
+- (void)dragWindow:(NSEvent *)event {
+#ifdef PETREL_DEBUG
+  if (Headless()) {  // tests : rien à déplacer à l'écran
+    fputs("glisse la fenetre\n", stderr);
+    return;
+  }
+#endif
+  [_window performWindowDragWithEvent:event];
+}
+
+// Un double-clic sur une partie vide du haut de la fenêtre fait ce qu'il fait dans les autres
+// applications : agrandir (ou réduire, selon Réglages Système > Bureau et Dock).
+- (BOOL)doubleClickedBar:(NSEvent *)event {
+  static const CGFloat kBarHeight = 90;  // onglets et barre d'adresse
+  if (NSHeight(_window.contentView.superview.bounds) - event.locationInWindow.y > S(kBarHeight)) return NO;
   NSString *choice = [NSUserDefaults.standardUserDefaults stringForKey:@"AppleActionOnDoubleClick"];
   if ([choice isEqualToString:@"Minimize"]) {
     [_window miniaturize:nil];
@@ -1802,6 +1834,31 @@ static void CollectViews(NSView *root, NSString *className, NSMutableArray<NSVie
   fprintf(stderr, "snap: %s\n", path.UTF8String);
 }
 
+- (void)debugGrip:(NSString *)label at:(NSPoint)point {
+  fprintf(stderr, "prise %s\n", label.UTF8String);
+  [self filterEvent:[NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:point modifierFlags:0
+                                       timestamp:NSProcessInfo.processInfo.systemUptime
+                                    windowNumber:_window.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1]];
+}
+
+- (void)debugGrips {
+  fprintf(stderr, "fenetre movable=%d parFond=%d\n", _window.movable, _window.movableByWindowBackground);
+  NSMutableArray<NSView *> *views = [NSMutableArray array];
+  CollectViews(_chromeHost, @"PTabItemView", views);
+  CollectViews(_chromeHost, @"PFavoriteChip", views);
+  for (NSView *view in views) {
+    NSString *kind = NSStringFromClass(view.class);
+    CGFloat middle = NSMidY(view.bounds);
+    [self debugGrip:[kind stringByAppendingString:@" début"] at:[view convertPoint:NSMakePoint(16, middle) toView:nil]];
+    [self debugGrip:[kind stringByAppendingString:@" texte"]
+                 at:[view convertPoint:NSMakePoint(NSMidX(view.bounds), middle) toView:nil]];
+  }
+  CGFloat height = NSHeight(_window.frame);
+  [self debugGrip:@"vide en haut" at:NSMakePoint(900, height - 18)];
+  [self debugGrip:@"bord gauche" at:NSMakePoint(2, height - 18)];
+  [self debugGrip:@"page" at:NSMakePoint(600, height / 2)];
+}
+
 - (void)runDebugScript:(NSString *)script {
   for (NSString *entry in [script componentsSeparatedByString:@";"]) {
     NSRange eq = [entry rangeOfString:@"="];
@@ -1970,6 +2027,13 @@ static void CollectViews(NSView *root, NSString *className, NSMutableArray<NSVie
         hitTest:NSMakePoint(xy[0].doubleValue, NSHeight(_window.frame) - xy[1].doubleValue)];
     if ([view isKindOfClass:NSButton.class]) [(NSButton *)view performClick:nil];
     fprintf(stderr, "appui=%s panneau=%d\n", view.className.UTF8String, _quick.showing);
+  } else if ([name isEqualToString:@"prises"]) {  // qui déplacerait la fenêtre si on l'attrapait là ?
+    [self debugGrips];
+  } else if ([name isEqualToString:@"prise"]) {  // prise:x,y depuis le haut à gauche
+    NSArray<NSString *> *xy = [arg componentsSeparatedByString:@","];
+    if (xy.count == 2) {
+      [self debugGrip:arg at:NSMakePoint(xy[0].doubleValue, NSHeight(_window.frame) - xy[1].doubleValue)];
+    }
   } else if ([name isEqualToString:@"winsize"]) {
     fprintf(stderr, "taille=%.0fx%.0f\n", NSWidth(_window.frame), NSHeight(_window.frame));
   } else if ([name isEqualToString:@"window"]) {
