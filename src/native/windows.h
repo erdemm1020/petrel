@@ -17,6 +17,9 @@
 @property(nonatomic, readonly) PBlocker *blocker;
 @property(nonatomic, readonly) PDownloadCenter *downloads;
 @property(nonatomic) BOOL installing;                  // une mise à jour est en cours
+@property(nonatomic) BOOL relaunching;                 // Petrel redémarre après elle : rien à confirmer
+- (void)settingChanged:(NSString *)key;                // applique tout de suite aux fenêtres ouvertes
+- (NSApplicationTerminateReply)shouldQuit;             // confirmation et effacements demandés
 @property(nonatomic, readonly) BOOL lastWindowClosed;  // il ne reste qu'à quitter
 
 - (void)start;  // rouvre les fenêtres de la dernière session

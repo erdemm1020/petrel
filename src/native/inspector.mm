@@ -1,5 +1,7 @@
 #import "inspector.h"
 
+#import "websettings.h"
+
 #import "inspector_data.h"
 #import "widgets.h"
 
@@ -49,14 +51,18 @@ WKContentWorld *AgentWorld() {
   [self tellDock];
 }
 
+- (void)reloadDockSetting {
+  _wantsRight = [Setting(@"inspector.dock") isEqualToString:@"right"];
+  if (_onLayout) _onLayout();
+}
+
 - (void)tellDock {
   if (_ready) [self call:@"petrel.docked(side)" arguments:@{@"side" : _right ? @"right" : @"bottom"}];
 }
 
 // Ce que « Outils » a changé sur la page ne survit pas à l'inspecteur.
 - (void)resetEmulation {
-  _target.customUserAgent = nil;
-  _target.appearance = nil;
+  if (_target) ApplyWebSettings(_target);  // identité et couleurs des réglages
   _target.mediaType = nil;
   _blockScripts = NO;
   if (!NSEqualSizes(_deviceSize, NSZeroSize)) {
@@ -74,12 +80,13 @@ WKContentWorld *AgentWorld() {
     NSNumber *value = state[key];
     return [value isKindOfClass:NSNumber.class] ? MAX(0, MIN(value.doubleValue, 4000)) : 0;
   };
-  _target.customUserAgent = text(@"agent");
+  ApplyWebSettings(_target);
+  if (text(@"agent")) _target.customUserAgent = text(@"agent");
   NSString *scheme = text(@"scheme");
-  _target.appearance =
-      scheme ? [NSAppearance appearanceNamed:[scheme isEqualToString:@"dark"] ? NSAppearanceNameDarkAqua
-                                                                               : NSAppearanceNameAqua]
-             : nil;
+  if (scheme) {
+    _target.appearance = [NSAppearance appearanceNamed:[scheme isEqualToString:@"dark"] ? NSAppearanceNameDarkAqua
+                                                                                        : NSAppearanceNameAqua];
+  }
   _target.mediaType = text(@"media");
   _blockScripts = [state[@"blockScripts"] isEqual:@YES];
   _deviceSize = NSMakeSize(length(@"width"), length(@"height"));

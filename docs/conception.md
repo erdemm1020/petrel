@@ -2,7 +2,7 @@
 
 ## But
 Navigateur macOS le plus léger possible, cœur Rust, coque Objective-C++. Rendu par le WebKit du
-système. Moteur de recherche : Google. Interface épurée, animée, thémable.
+système. Moteur de recherche au choix (Google d'origine). Interface épurée, animée, thémable.
 
 ## Non-buts
 Moteur de rendu maison, extensions, synchronisation, mises à jour installées sans demander.
@@ -30,6 +30,7 @@ Rust (`src/`) :
   l'archive.
 - `blocker.rs` : liste embarquée et conversion des listes au format Adblock en règles WebKit.
 - `inspector.rs` + `inspector/` : interface de l'inspecteur et scripts placés dans la page (voir « Inspecteur »).
+- `links.rs` : retire les traceurs de clics d'une adresse.
 - `recovery.rs` : détecte un arrêt brutal (drapeau `running`, compteur `crashes`).
 - `style.rs` : réglages d'apparence (arrondis, densité, animations, texte). Chaque réglage est une liste
   de choix avec un coefficient ; la coque multiplie ses valeurs de base (`R()` rayons, `S()` tailles,
@@ -44,6 +45,8 @@ Objective-C++ (`src/native/`) :
 - `layouts` : Classique, Latéral (repliable), Îlot (pilule qui se cache), Zen (palette ⌘K).
 - `favorites`, `find` (⌘F), `downloads` (modèle + panneau ⇧⌘J), `update` (requête réseau).
 - `keepass` (clé de la barre, scripts de remplissage), `quick` (réglages rapides sous la roue), `blocker` (listes et `WKContentRuleList`), `inspector` (panneau), `installer` (mise à jour), `webview`.
+- `settings` : la liste des réglages simples (une ligne par option) ; `websettings` : ceux qui touchent les
+  pages (identité, couleurs, JavaScript, HTTPS, gestes).
 - `favicon` : icône de chaque site (`<link rel=icon>` ou `/favicon.ico`), réduite à 16 pt, gardée dans
   `icons/` (400 fichiers au plus). Téléchargée par une session éphémère, jamais pour un onglet privé.
 - `suggest` : liste sous la barre d'adresse (s'ouvre vers le haut pour la pilule de l'Îlot).
@@ -104,6 +107,15 @@ Objective-C++ (`src/native/`) :
 - Limites : pas de débogueur (WebKit ne l'ouvre pas aux applications) ; statut et contenu seulement pour
   `fetch` et XHR faits après l'ouverture ; les requêtes bloquées n'apparaissent pas ; les règles d'une
   feuille de style d'un autre site sont illisibles.
+
+## Réglages
+- Un réglage simple est une ligne de `settings.mm` (clé, titre, choix ou texte ou bouton) : la page se
+  construit seule, et « Réglages d'origine » le connaît.
+- Un réglage vide vaut « jamais choisi » : la première valeur de la liste est celle d'origine.
+- Un changement s'applique aux fenêtres ouvertes (`settingChanged:`), sauf la lecture automatique, que
+  WebKit fixe à la création de la vue.
+- La recherche (moteur, mots-clés) et le nettoyage des liens sont en Rust, donc testés sans fenêtre.
+- Effacer les cookies en quittant retarde la sortie tant que WebKit n'a pas fini, trois secondes au plus.
 
 ## Navigation
 - **Onglet privé (⌘⇧N)** : `WKWebsiteDataStore.nonPersistentDataStore` partagé par les onglets privés,

@@ -65,6 +65,10 @@ constexpr NSEventModifierFlags kCtrlShift = NSEventModifierFlagControl | NSEvent
   }
 }
 
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)app {
+  return [PWindows.shared shouldQuit];
+}
+
 - (void)applicationWillTerminate:(NSNotification *)note {
   [PWindows.shared quit];
   petrel_history_flush();
@@ -130,6 +134,7 @@ constexpr NSEventModifierFlags kCtrlShift = NSEventModifierFlagControl | NSEvent
   AddItem(nav, @"Précédent", @selector(goBack:), @"[", b);
   AddItem(nav, @"Suivant", @selector(goForward:), @"]", b);
   AddItem(nav, @"Recharger la page", @selector(reloadPage:), @"r", b);
+  AddItem(nav, @"Page d’accueil", @selector(goHome:), @"h", b, kCmdShift);
   AddItem(nav, @"Historique", @selector(showHistory:), @"y", b);
   AddItem(nav, @"Téléchargements", @selector(toggleDownloads:), @"j", b, kCmdShift);
   AddItem(nav, @"Ajouter ou retirer des favoris", @selector(toggleFavorite:), @"d", b);

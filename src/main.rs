@@ -7,6 +7,7 @@ mod history_page;
 mod inspector;
 mod json;
 mod keepass;
+mod links;
 mod memory;
 mod omnibox;
 mod recovery;

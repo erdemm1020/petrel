@@ -238,9 +238,9 @@ BOOL Matches(NSString *haystack, NSString *query) {
 
   if (query.length) {
     NSURL *target = Resolve(query);
-    BOOL isSearch = [target.absoluteString hasPrefix:@"https://www.google.com/search"];
+    BOOL isSearch = target && petrel_is_search(target.absoluteString.UTF8String);
     PPaletteItem *go = [[PPaletteItem alloc] init];
-    go.title = isSearch ? [NSString stringWithFormat:@"Rechercher « %@ » avec Google", query]
+    go.title = isSearch ? [NSString stringWithFormat:@"Rechercher « %@ » avec %@", query, Own(petrel_search_name())]
                         : [NSString stringWithFormat:@"Aller à %@", Display(target.absoluteString ?: query)];
     go.subtitle = isSearch ? nil : target.absoluteString;
     go.symbol = isSearch ? @"magnifyingglass" : @"arrow.up.right";

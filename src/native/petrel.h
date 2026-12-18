@@ -12,6 +12,10 @@ extern "C" {
 char *petrel_resolve(const char *input);
 char *petrel_display(const char *url);
 char *petrel_memory_label(uint64_t bytes);
+char *petrel_search_name(void);
+int petrel_is_search(const char *url);
+char *petrel_clean_link(const char *url);
+void petrel_history_prune(void);
 char *petrel_setting_get(const char *key);
 void petrel_setting_set(const char *key, const char *value);
 char *petrel_start_page(const char *background, const char *text, const char *dim,
@@ -140,7 +144,11 @@ inline void Beep() {
   if (!Headless()) NSBeep();
 }
 
-inline NSString *Setting(NSString *key) { return Own(petrel_setting_get(key.UTF8String)); }
+// Un réglage vidé vaut « jamais choisi » : les valeurs d'origine reprennent.
+inline NSString *Setting(NSString *key) {
+  NSString *value = Own(petrel_setting_get(key.UTF8String));
+  return value.length ? value : nil;
+}
 inline void SetSetting(NSString *key, NSString *value) {
   petrel_setting_set(key.UTF8String, value.UTF8String);
 }

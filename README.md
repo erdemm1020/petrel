@@ -22,6 +22,15 @@ pas de moteur embarqué, donc une application d'environ 3 Mo (Apple Silicon et I
   - *Analyse* : vitesse, accessibilité, sécurité, référencement ;
   - *Outils* : écran de téléphone ou tablette, autre navigateur, sombre ou clair, impression, sans
     JavaScript, grille, règle, pipette, captures PNG et PDF.
+- **Réglages** (⌘,), une quarantaine d'options, appliquées tout de suite :
+  - *Onglets* : au démarrage, contenu d'un nouvel onglet, page d'accueil, place et ordre des onglets,
+    dernier onglet, confirmation avant de quitter, barre des favoris ;
+  - *Recherche* : Google, DuckDuckGo, Brave, Bing, Qwant, Startpage, Ecosia, Kagi ou le tien ; mots-clés
+    (`yt chat`, `gh petrel`, `w rust`) et les tiens ;
+  - *Web* : JavaScript, fenêtres surgissantes, lecture automatique, texte minimal, identité présentée aux
+    sites, couleurs des pages, HTTPS d'abord, gestes, aperçu des liens ;
+  - *Vie privée* : bloqueur, liens sans traceurs, durée de l'historique, effacements en quittant ;
+  - *Général* : téléchargements (dossier, demander, montrer), côté de l'inspecteur, réglages d'origine.
 - **Impression** (⌘P).
 - **Réglages rapides** (roue en haut à droite) : zoom, thème, disposition, bloqueur.
 - **Zoom** : une taille pour toutes les pages, et celle d'un site retenue (⌘+ / ⌘−, ⌘0 pour revenir).
@@ -59,6 +68,7 @@ Apple Silicon et Intel, macOS 13 ou plus.
 | ⌘N · ⇧⌘W | nouvelle fenêtre · fermer la fenêtre |
 | ⌘L · ⌘K · ⇧⌘C | adresse · palette de commandes · copier l'adresse |
 | ⌘ + clic · ⇧⌘ + clic | ouvrir le lien dans un nouvel onglet · et y aller |
+| ⇧⌘H | page d'accueil |
 | ⌘F · ⌘G · ⇧⌘G | rechercher dans la page · suivant · précédent |
 | ⌘D · ⌘Y · ⇧⌘J | favori · historique · téléchargements |
 | ⇧⌘L | remplir le mot de passe |

@@ -1,5 +1,7 @@
 #import "favorites.h"
 
+#import "websettings.h"
+
 #import "favicon.h"
 #import "petrel.h"
 
@@ -285,7 +287,8 @@ NSString *Letter(NSString *host) {
 }
 
 - (CGFloat)heightForWidth:(CGFloat)width {
-  if (_chips.count == 0) return 0;
+  self.hidden = SettingOff(@"fav.bar");
+  if (self.hidden || _chips.count == 0) return 0;
   if (!_tiles) return S(34);
   NSUInteger perRow = MAX(1, (NSUInteger)floor((width + 4) / (S(34) + 4)));
   NSUInteger rows = (_chips.count + perRow - 1) / perRow;

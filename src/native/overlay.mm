@@ -1,5 +1,8 @@
 #import "overlay.h"
 
+#import "settings.h"
+#import "websettings.h"
+
 #import "installer.h"
 #import "memory.h"
 #import "tab.h"
@@ -38,6 +41,22 @@ NSImage *Symbol(NSString *name, CGFloat size) {
 }
 
 }  // namespace
+
+// Une liste qui défile, et qui rend la molette à la carte quand elle est au bout.
+@interface PListScroll : NSScrollView
+@end
+
+@implementation PListScroll
+- (void)scrollWheel:(NSEvent *)event {
+  CGFloat y = self.contentView.bounds.origin.y;
+  CGFloat end = NSHeight(self.documentView.frame) - NSHeight(self.contentView.bounds);
+  if ((event.scrollingDeltaY > 0 && y <= 0) || (event.scrollingDeltaY < 0 && y >= end - 0.5)) {
+    [self.nextResponder scrollWheel:event];
+  } else {
+    [super scrollWheel:event];
+  }
+}
+@end
 
 #pragma mark - Bouton en pilule
 
@@ -296,6 +315,8 @@ static void Fill(NSColor *color, NSRect rect, CGFloat radius) {
   NSMutableArray<PLayoutCard *> *_cards;
   BOOL _presented;
   NSArray<PTab *> *_memoryTabs;  // les lignes de la page « Mémoire »
+  NSScrollView *_list;           // la liste de la page affichée, et là où on l'avait laissée
+  NSInteger _listStep;
 }
 
 - (instancetype)initWithBrowser:(PBrowser *)browser mode:(POverlayMode)mode {
@@ -378,8 +399,17 @@ static void Fill(NSColor *color, NSRect rect, CGFloat radius) {
   [self.window makeFirstResponder:self];
 }
 
+// Un texte en cours de frappe s'enregistre avant que son champ disparaisse.
+- (void)commitTyping {
+  NSResponder *responder = self.window.firstResponder;
+  if ([responder isKindOfClass:NSText.class] && [(NSView *)responder isDescendantOf:self]) {
+    [self.window makeFirstResponder:self];
+  }
+}
+
 - (void)dismissAnimated:(BOOL)animated {
   if (!_presented) return;
+  [self commitTyping];
   _presented = NO;
   Animate(animated ? 0.25 : 0, ^{
     self.layer.backgroundColor = [NSColor colorWithCalibratedWhite:0 alpha:0].CGColor;
@@ -482,7 +512,7 @@ static void Fill(NSColor *color, NSRect rect, CGFloat radius) {
 }
 
 - (void)goToStep:(NSInteger)step {
-  NSInteger last = _mode == POverlayModeSettings ? 4 : kStepCount - 1;
+  NSInteger last = _mode == POverlayModeSettings ? 7 : kStepCount - 1;
   if (_presented) [self showStep:MAX(0, MIN(step, last)) animated:YES];
 }
 
@@ -491,6 +521,9 @@ static void Fill(NSColor *color, NSRect rect, CGFloat radius) {
 }
 
 - (void)showStep:(NSInteger)step animated:(BOOL)animated {
+  [self commitTyping];
+  NSPoint offset = _list && step == _listStep ? _list.contentView.bounds.origin : NSZeroPoint;
+  _list = nil;
   NSInteger direction = step >= _step ? 1 : -1;
   _step = step;
   _dots.index = step;
@@ -507,6 +540,8 @@ static void Fill(NSColor *color, NSRect rect, CGFloat radius) {
   [self buildContentFor:content width:w height:h];
   [_card addSubview:content positioned:NSWindowBelow relativeTo:nil];
   _content = content;
+  _listStep = step;
+  [_list.documentView scrollPoint:offset];
 
   if (!animated) {
     [old removeFromSuperview];
@@ -657,7 +692,7 @@ static void Fill(NSColor *color, NSRect rect, CGFloat radius) {
               into:content width:w theme:theme];
   NSArray<NSArray<NSString *> *> *rows = @[
     @[ @"⌘ K", @"La palette : onglets, adresses, thèmes, dispositions, commandes." ],
-    @[ @"⌘ T", @"Nouvel onglet, avec la recherche Google déjà sélectionnée." ],
+    @[ @"⌘ T", @"Nouvel onglet, avec la recherche déjà sélectionnée." ],
     @[ @"⌘ L", @"Saisir une adresse ou une recherche." ],
     @[ @"⌘ ⌥ 1–4", @"Changer de disposition en un instant." ],
     @[ @"⌘ 1–9", @"Aller directement à un onglet." ],
@@ -755,20 +790,190 @@ static NSArray<NSArray<NSString *> *> *Rows(NSString *raw) {
   heading.frame = NSMakeRect(0, 0, w, 40);
   [content addSubview:heading];
 
-  NSSegmentedControl *pages = [self segmented:@[ @"Apparence", @"Interface", @"Protection", @"Général", @"Mémoire" ]
+  NSArray<NSString *> *names =
+      @[ @"Apparence", @"Interface", @"Onglets", @"Recherche", @"Web", @"Vie privée", @"Général", @"Mémoire" ];
+  NSSegmentedControl *pages = [self segmented:names
                                      selected:_step
                                        action:@selector(pageChanged:)
                                    identifier:@"page"
                                         theme:theme];
+  // Huit noms : chacun la largeur de son texte, en plus petit quand la carte est étroite.
+  pages.font = [NSFont systemFontOfSize:w < 680 ? 11 : 13];
+  CGFloat widths[8] = {}, text = 0;
+  for (NSUInteger i = 0; i < names.count; i++) {
+    widths[i] = [names[i] sizeWithAttributes:@{NSFontAttributeName : pages.font}].width;
+    text += widths[i];
+  }
+  CGFloat spare = MAX(6, floor((w - 16 - text) / (CGFloat)names.count));
+  for (NSUInteger i = 0; i < names.count; i++) [pages setWidth:ceil(widths[i] + spare) forSegment:(NSInteger)i];
+  [pages sizeToFit];
   pages.frame = NSMakeRect(0, 54, pages.frame.size.width, 28);
   [content addSubview:pages];
 
   switch (_step) {
     case 0: [self buildAppearancePage:content width:w theme:theme]; break;
     case 1: [self buildInterfacePage:content width:w theme:theme]; break;
-    case 2: [self buildProtectionPage:content width:w theme:theme]; break;
-    case 3: [self buildGeneralPage:content width:w theme:theme]; break;
-    default: [self buildMemoryPage:content width:w height:h theme:theme]; break;
+    case 7: [self buildMemoryPage:content width:w height:h theme:theme]; break;
+    default: [self buildListPage:content width:w height:h theme:theme]; break;
+  }
+}
+
+// « Onglets », « Recherche », « Web », « Vie privée », « Général » : des lignes qui défilent.
+- (void)buildListPage:(NSView *)content width:(CGFloat)w height:(CGFloat)h theme:(PTheme *)theme {
+  NSArray<NSString *> *ids = @[ @"tabs", @"search", @"web", @"privacy", @"general" ];
+  NSString *page = ids[(NSUInteger)MAX(0, MIN(_step - 2, 4))];
+  PFlippedView *list = [[PFlippedView alloc] initWithFrame:NSMakeRect(0, 0, w, 0)];
+  CGFloat y = 0;
+  if ([page isEqualToString:@"privacy"]) y = [self addBlockerRowsAt:y content:list width:w theme:theme];
+  if ([page isEqualToString:@"general"]) y = [self addUpdateRowsAt:y content:list width:w theme:theme];
+  for (PSetting *setting in SettingsFor(page)) y += [self addSetting:setting at:y content:list width:w theme:theme];
+  list.frame = NSMakeRect(0, 0, w, y);
+
+  // S'il reste des lignes, on coupe au milieu de l'une d'elles : la suite se voit.
+  CGFloat room = MAX(h - 96, 66);
+  if (y > room) room = MAX(floor((room - 34) / 66) * 66 + 34, 66);
+  CGFloat bar = [NSScroller scrollerWidthForControlSize:NSControlSizeRegular scrollerStyle:NSScrollerStyleLegacy];
+  PListScroll *scroll = [[PListScroll alloc] initWithFrame:NSMakeRect(0, 96, w + bar, room)];
+  scroll.drawsBackground = NO;
+  scroll.hasVerticalScroller = YES;
+  scroll.autohidesScrollers = YES;
+  scroll.scrollerStyle = NSScrollerStyleLegacy;  // toujours visible : on voit qu’il reste des lignes
+  scroll.documentView = list;
+  [content addSubview:scroll];
+  _list = scroll;
+}
+
+- (CGFloat)addSetting:(PSetting *)setting
+                   at:(CGFloat)y
+              content:(NSView *)content
+                width:(CGFloat)w
+                theme:(PTheme *)theme {
+  NSString *current = Setting(setting.key);
+  NSString *hint = setting.hint ?: @"";
+  NSControl *control;
+  if (setting.button) {
+    PPillButton *button = [[PPillButton alloc] init];
+    button.target = self;
+    button.action = @selector(settingPressed:);
+    button.identifier = setting.key;
+    [button setTitle:setting.button theme:theme];
+    control = button;
+    if ([setting.key isEqualToString:@"downloadsFolder"]) {
+      NSString *folder = Setting(@"downloads.folder");
+      hint = folder ? folder.stringByAbbreviatingWithTildeInPath : @"Téléchargements";
+    }
+  } else if (setting.labels) {
+    NSUInteger found = current ? [setting.values indexOfObject:current] : NSNotFound;
+    NSInteger selected = found == NSNotFound ? 0 : (NSInteger)found;
+    if (setting.labels.count <= 3) {
+      NSSegmentedControl *choice = [self segmented:setting.labels
+                                          selected:selected
+                                            action:@selector(settingChosen:)
+                                        identifier:setting.key
+                                             theme:theme];
+      CGFloat longest = 0;
+      for (NSString *label in setting.labels) longest = MAX(longest, [label sizeWithAttributes:@{
+                                                  NSFontAttributeName : [NSFont systemFontOfSize:13]
+                                                }].width);
+      for (NSInteger i = 0; i < choice.segmentCount; i++) [choice setWidth:MAX(58, longest + 20) forSegment:i];
+      [choice sizeToFit];
+      control = choice;
+    } else {
+      NSPopUpButton *menu = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0, 0, 200, 28) pullsDown:NO];
+      [menu addItemsWithTitles:setting.labels];
+      [menu selectItemAtIndex:selected];
+      menu.identifier = setting.key;
+      menu.target = self;
+      menu.action = @selector(settingChosen:);
+      control = menu;
+    }
+  } else {
+    NSTextField *field = [NSTextField textFieldWithString:current ?: @""];
+    field.identifier = setting.key;
+    field.target = self;
+    field.action = @selector(settingTyped:);
+    field.cell.sendsActionOnEndEditing = YES;
+    field.cell.scrollable = YES;
+    field.cell.wraps = NO;
+    field.frame = NSMakeRect(0, 0, MIN(300, w / 2), 24);
+    control = field;
+  }
+  // Un champ garde un point de marge : son liseré serait rogné au bord.
+  CGFloat right = [control isKindOfClass:NSTextField.class] ? w - 2 : w;
+  return [self addRowAt:y title:setting.title hint:hint control:control content:content width:right theme:theme];
+}
+
+#pragma mark Réglages simples
+
+- (void)settingChosen:(NSControl *)sender {
+  NSInteger index = [sender isKindOfClass:NSPopUpButton.class] ? ((NSPopUpButton *)sender).indexOfSelectedItem
+                                                              : ((NSSegmentedControl *)sender).selectedSegment;
+  for (NSString *page in @[ @"tabs", @"search", @"web", @"privacy", @"general" ]) {
+    for (PSetting *setting in SettingsFor(page)) {
+      if (![setting.key isEqualToString:sender.identifier]) continue;
+      if (index < 0 || index >= (NSInteger)setting.values.count) return;
+      NSString *value = setting.values[(NSUInteger)index];
+      // Une durée plus courte efface des pages : on le dit avant.
+      if ([setting.key isEqualToString:@"history.keep"] && value.integerValue > 0 &&
+          ![self confirm:[NSString stringWithFormat:@"Effacer les pages de plus de %@ jours ?", value] button:@"Effacer"]) {
+        [self showStep:_step animated:NO];  // le choix d'avant revient
+        return;
+      }
+      SetSetting(setting.key, value);
+      [PWindows.shared settingChanged:setting.key];
+      return;
+    }
+  }
+}
+
+- (void)settingTyped:(NSTextField *)sender {
+  NSString *value = [sender.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+  if ([value isEqualToString:Setting(sender.identifier) ?: @""]) return;
+  SetSetting(sender.identifier, value);
+  [PWindows.shared settingChanged:sender.identifier];
+}
+
+- (BOOL)confirm:(NSString *)question button:(NSString *)button {
+  NSAlert *alert = [[NSAlert alloc] init];
+  alert.messageText = question;
+  [alert addButtonWithTitle:button];
+  [alert addButtonWithTitle:@"Annuler"];
+  return RunAlert(alert) == NSAlertFirstButtonReturn;
+}
+
+- (void)settingPressed:(NSButton *)sender {
+  NSString *key = sender.identifier;
+  __weak POverlay *weakSelf = self;
+  if ([key isEqualToString:@"downloadsFolder"]) {
+    if (Headless()) return;
+    NSOpenPanel *panel = [NSOpenPanel openPanel];
+    panel.canChooseDirectories = YES;
+    panel.canChooseFiles = NO;
+    panel.canCreateDirectories = YES;
+    if ([panel runModal] != NSModalResponseOK || !panel.URL) return;
+    SetSetting(@"downloads.folder", panel.URL.path);
+    [self showStep:_step animated:NO];
+  } else if ([key isEqualToString:@"reset"]) {
+    if (![self confirm:@"Revenir aux réglages d’origine ?" button:@"Rétablir"]) return;
+    for (NSString *each in AllSettingKeys()) SetSetting(each, @"");
+    SetSetting(@"update.auto", @"");
+    [PWindows.shared settingChanged:@""];
+    [self showStep:_step animated:NO];
+  } else {
+    BOOL data = [key isEqualToString:@"clearData"];
+    if (data && ![self confirm:@"Effacer les cookies et le stockage de tous les sites ?" button:@"Effacer"]) return;
+    NSSet<NSString *> *caches = [NSSet setWithObjects:WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache,
+                                                      WKWebsiteDataTypeFetchCache, nil];
+    NSMutableSet<NSString *> *types = [caches mutableCopy];
+    if (data) {
+      types = [WKWebsiteDataStore.allWebsiteDataTypes mutableCopy];
+      [types minusSet:caches];
+    }
+    [WKWebsiteDataStore.defaultDataStore removeDataOfTypes:types
+                                             modifiedSince:NSDate.distantPast
+                                         completionHandler:^{
+      [[weakSelf browserRef] toast:data ? @"Cookies et stockage effacés" : @"Cache vidé" symbol:@"trash" top:NO action:nil];
+    }];
   }
 }
 
@@ -811,8 +1016,7 @@ static NSArray<NSArray<NSString *> *> *Rows(NSString *raw) {
   [content addSubview:reset];
 }
 
-- (void)buildProtectionPage:(NSView *)content width:(CGFloat)w theme:(PTheme *)theme {
-  CGFloat y = 100;
+- (CGFloat)addBlockerRowsAt:(CGFloat)y content:(NSView *)content width:(CGFloat)w theme:(PTheme *)theme {
   NSArray<NSString *> *modes = @[ @"full", @"light", @"off" ];
   NSUInteger index = [modes indexOfObject:_browser.blockerMode];
   NSSegmentedControl *mode = [self segmented:@[ @"Complet", @"Léger", @"Non" ]
@@ -829,17 +1033,12 @@ static NSArray<NSArray<NSString *> *> *Rows(NSString *raw) {
   [clear setTitle:@"Effacer…" theme:theme];
   y += [self addRowAt:y title:@"Historique" hint:@"Les pages visitées servent aux suggestions."
               control:clear content:content width:w theme:theme];
-
-  NSTextField *note = Text(@"Complet : EasyList, EasyPrivacy et Liste FR, téléchargées puis rafraîchies tous les "
-                            "quatre jours.\nUn site casse ? Clique le bouclier dans la barre d’adresse.",
-                           [NSFont systemFontOfSize:12.5], theme.dim);
-  note.frame = NSMakeRect(0, y + 16, w, 40);
-  [content addSubview:note];
+  return y;
 }
 
 // Le bloqueur a avancé (liste prête, téléchargement) : la page affichée suit.
 - (void)blockerChanged {
-  if (_presented && !self.onboarding && _step == 2) [self showStep:_step animated:NO];
+  if (_presented && !self.onboarding && _step == 5) [self showStep:_step animated:NO];
 }
 
 - (void)blockerChosen:(NSSegmentedControl *)sender {
@@ -847,8 +1046,7 @@ static NSArray<NSArray<NSString *> *> *Rows(NSString *raw) {
   [_browser setBlockerMode:modes[(NSUInteger)MAX(0, MIN(sender.selectedSegment, 2))]];
 }
 
-- (void)buildGeneralPage:(NSView *)content width:(CGFloat)w theme:(PTheme *)theme {
-  CGFloat y = 100;
+- (CGFloat)addUpdateRowsAt:(CGFloat)y content:(NSView *)content width:(CGFloat)w theme:(PTheme *)theme {
   NSArray<NSString *> *known = PKnownUpdate();
   BOOL available = known != nil;
   NSString *version = Own(petrel_version());
@@ -882,6 +1080,7 @@ static NSArray<NSArray<NSString *> *> *Rows(NSString *raw) {
     [button setTitle:action.button theme:theme];
     y += [self addRowAt:y title:action.title hint:action.hint control:button content:content width:w theme:theme];
   }
+  return y;
 }
 
 // Ce que pèsent les onglets, lu à l'ouverture de la page seulement.
@@ -993,7 +1192,7 @@ static NSArray<NSArray<NSString *> *> *Rows(NSString *raw) {
 }
 
 - (void)reloadMemoryPage {
-  if (_presented && !self.onboarding && _step == 4) [self showStep:_step animated:NO];
+  if (_presented && !self.onboarding && _step == 7) [self showStep:_step animated:NO];
 }
 
 - (void)hoverMemoryChanged:(NSSegmentedControl *)sender {

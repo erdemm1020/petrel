@@ -227,6 +227,7 @@ mod tests {
             field: "#222222",
             dark: true,
             private: false,
+            engine: "",
             corner: 1.0,
         }
     }

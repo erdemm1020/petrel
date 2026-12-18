@@ -1,5 +1,7 @@
 #import "windows.h"
 
+#import "websettings.h"
+
 #import "blocker.h"
 #import "browser.h"
 #import "downloads.h"
@@ -10,7 +12,13 @@ using namespace petrel;
 namespace petrel {
 
 NSURL *FreeDownloadURL(NSString *name) {
-  NSURL *folder = [NSFileManager.defaultManager URLsForDirectory:NSDownloadsDirectory inDomains:NSUserDomainMask].firstObject;
+  // Le dossier choisi dans les réglages, s'il existe encore ; sinon Téléchargements.
+  NSString *chosen = Setting(@"downloads.folder");
+  BOOL isFolder = NO;
+  NSURL *folder = chosen && [NSFileManager.defaultManager fileExistsAtPath:chosen isDirectory:&isFolder] && isFolder
+                      ? [NSURL fileURLWithPath:chosen isDirectory:YES]
+                      : [NSFileManager.defaultManager URLsForDirectory:NSDownloadsDirectory
+                                                             inDomains:NSUserDomainMask].firstObject;
   NSString *stem = name.stringByDeletingPathExtension, *ext = name.pathExtension;
   NSURL *file = [folder URLByAppendingPathComponent:name];
   for (int n = 2; [NSFileManager.defaultManager fileExistsAtPath:file.path]; n++) {
@@ -99,6 +107,21 @@ NSURL *FreeDownloadURL(NSString *name) {
   if (!saved.count) [saved addObject:@""];
   NSArray<NSString *> *active = [(Setting(@"session.active") ?: @"") componentsSeparatedByString:@","];
   NSInteger front = [(Setting(@"session.window") ?: @"0") integerValue];
+  petrel_history_prune();
+  NSString *startup = Setting(@"startup");
+  if (startup && ![startup isEqualToString:@"restore"]) {  // une seule fenêtre : les épinglés et un onglet neuf
+    NSMutableArray<NSString *> *kept = [NSMutableArray array];
+    for (NSString *chunk in saved) {
+      for (NSString *line in [chunk componentsSeparatedByString:@"\n"]) {
+        if ([line hasSuffix:@"\tpin"]) [kept addObject:line];
+      }
+    }
+    NSString *home = [startup isEqualToString:@"home"] ? HomeURL().absoluteString : nil;
+    [kept addObject:[(home ?: @"") stringByAppendingString:@"\t"]];
+    saved = [NSMutableArray arrayWithObject:[kept componentsJoinedByString:@"\n"]];
+    active = @[ @(kept.count - 1).stringValue ];
+    front = 0;
+  }
   for (NSUInteger i = 0; i < saved.count; i++) {
     PBrowser *browser = [[PBrowser alloc] init];
     PBrowser *previous = _all.lastObject;
@@ -177,6 +200,37 @@ NSURL *FreeDownloadURL(NSString *name) {
 
 #pragma mark - Session
 
+- (void)settingChanged:(NSString *)key {
+  if ([key hasPrefix:@"history."]) petrel_history_prune();
+  [self each:^(PBrowser *browser) { [browser settingChanged:key]; }];
+}
+
+- (NSApplicationTerminateReply)shouldQuit {
+  NSUInteger tabs = 0;
+  for (PBrowser *browser in _all) tabs += browser.tabs.count;
+  if (SettingOn(@"quit.confirm") && tabs > 1 && !_relaunching && !_lastWindowClosed) {
+    NSAlert *alert = [[NSAlert alloc] init];
+    alert.messageText = [NSString stringWithFormat:@"Quitter Petrel avec %lu onglets ?", (unsigned long)tabs];
+    [alert addButtonWithTitle:@"Quitter"];
+    [alert addButtonWithTitle:@"Annuler"];
+    if (RunAlert(alert) != NSAlertFirstButtonReturn) return NSTerminateCancel;
+  }
+  if (SettingOn(@"quit.history")) petrel_history_clear();
+  if (!SettingOn(@"quit.data")) return NSTerminateNow;
+  // WebKit efface en différé : on répond quand c'est fait, ou au bout de trois secondes.
+  __block BOOL answered = NO;
+  void (^answer)(void) = ^{
+    if (answered) return;
+    answered = YES;
+    [NSApp replyToApplicationShouldTerminate:YES];
+  };
+  [WKWebsiteDataStore.defaultDataStore removeDataOfTypes:WKWebsiteDataStore.allWebsiteDataTypes
+                                           modifiedSince:NSDate.distantPast
+                                       completionHandler:answer];
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), answer);
+  return NSTerminateLater;
+}
+
 - (void)quit {
   [self saveSession];
   _quitting = YES;
@@ -234,15 +288,30 @@ NSURL *FreeDownloadURL(NSString *name) {
     owner = browser;
     source = found;
   }
+  if (SettingOn(@"downloads.ask") && !Headless()) {
+    NSSavePanel *panel = [NSSavePanel savePanel];
+    panel.nameFieldStringValue = destination.lastPathComponent;
+    panel.directoryURL = destination.URLByDeletingLastPathComponent;
+    if ([panel runModal] != NSModalResponseOK || !panel.URL) {
+      handler(nil);  // annulé
+      return;
+    }
+    destination = panel.URL;
+    // WebKit n'écrase rien : le fichier que l'on vient d'accepter de remplacer part à la corbeille.
+    [NSFileManager.defaultManager trashItemAtURL:destination resultingItemURL:nil error:nil];
+  }
   NSString *origin = response.URL.absoluteString ?: @"";
   [_downloads begin:download file:destination origin:origin isPrivate:source.isPrivate];
-  [(owner ?: _current) showDownloads];  // le panneau annonce le début et suit la progression
+  if (!SettingOff(@"downloads.panel")) [(owner ?: _current) showDownloads];  // annonce le début et suit la progression
   handler(destination);
 }
 
 - (void)downloadDidFinish:(WKDownload *)download {
   PDownloadItem *item = [_downloads finish:download];
   if (!item) return;
+  if (SettingOn(@"downloads.reveal") && !Headless()) {
+    [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[ item.file ]];
+  }
   if (!Headless())  // fait sauter la pile Téléchargements du Dock
     [NSDistributedNotificationCenter.defaultCenter postNotificationName:@"com.apple.DownloadFileFinished"
                                                                object:item.file.path];

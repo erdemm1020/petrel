@@ -14,6 +14,7 @@
 @property(nonatomic, copy) void (^onOpen)(NSURL *url);  // ouvrir une adresse dans un onglet
 @property(nonatomic, readonly) NSSize deviceSize;       // zéro : la page prend toute la place
 @property(nonatomic, readonly) BOOL wantsRight;         // ancrage demandé
+- (void)reloadDockSetting;                              // le réglage « en bas / à droite » a changé
 - (void)placedRight:(BOOL)right;                        // ancrage obtenu (en bas si la fenêtre est étroite)
 - (BOOL)blocksScripts:(WKWebView *)web;
 

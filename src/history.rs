@@ -216,6 +216,19 @@ impl History {
         removed
     }
 
+    /// Oublie les pages pas revues depuis plus de `days` jours.
+    pub fn forget_older(&mut self, days: u64, now: u64) -> usize {
+        let limit = now.saturating_sub(days.saturating_mul(86_400));
+        let before = self.entries.len();
+        self.entries.retain(|_, entry| entry.last >= limit);
+        let removed = before - self.entries.len();
+        if removed > 0 {
+            self.pending += 1;
+            let _ = self.flush();
+        }
+        removed
+    }
+
     pub fn clear(&mut self) {
         self.entries.clear();
         self.pending = 1;
@@ -284,6 +297,17 @@ mod tests {
 
     fn urls(h: &History, q: &str) -> Vec<String> {
         h.query(q, 10, T).iter().map(|e| e.url.clone()).collect()
+    }
+
+    #[test]
+    fn old_pages_are_forgotten() {
+        const DAY: u64 = 86_400;
+        let mut history = History::new(None);
+        history.visit("https://vieux.fr/", "", 0);
+        history.visit("https://neuf.fr/", "", 40 * DAY);
+        assert_eq!(history.forget_older(30, 41 * DAY), 1);
+        assert_eq!(history.len(), 1);
+        assert_eq!(history.forget_older(30, 41 * DAY), 0);
     }
 
     #[test]

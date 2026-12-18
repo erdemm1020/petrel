@@ -111,6 +111,8 @@
 - (void)copyAddress:(id)sender;        // ⇧⌘C
 - (void)toggleInspector:(id)sender;  // ⌘⌥I
 - (void)togglePinCurrent:(id)sender;
+- (void)settingChanged:(NSString *)key;    // "" : tous (retour aux réglages d'origine)
+- (void)goHome:(id)sender;                 // ⇧⌘H
 - (void)toggleBlockerHere:(id)sender;  // active ou désactive le bloqueur sur le site affiché
 @property(nonatomic, readonly, copy) NSString *blockerStatus;
 @property(nonatomic, readonly, copy) NSString *blockerMode;

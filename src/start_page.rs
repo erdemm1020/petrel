@@ -12,6 +12,8 @@ pub struct Colors<'a> {
     pub dark: bool,
     /// Onglet privé : la page l'annonce et dit ce qui n'est pas gardé.
     pub private: bool,
+    /// Nom du moteur de recherche, affiché dans le champ.
+    pub engine: &'a str,
     /// Coefficient d'arrondi du réglage « Arrondis » (1 = pilule).
     pub corner: f64,
 }
@@ -43,6 +45,12 @@ pub fn html(colors: &Colors) -> String {
     let accent = css_value(colors.accent, "#3478f6");
     let field = css_value(colors.field, "#eeeeee");
     let radius = field_radius(colors.corner);
+    let engine = colors
+        .engine
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;");
     let scheme = if colors.dark { "dark" } else { "light" };
     let notice = if colors.private {
         "<p class=note><b>Navigation privée</b>Petrel ne garde rien sur ce Mac : ni historique, \
@@ -75,7 +83,7 @@ p.note b{{display:block;color:{text};font-size:15px;font-weight:600;margin-botto
 <h1>Petrel</h1>\
 <form action=\"petrel://go\" method=\"get\">\
 <input name=q autofocus autocomplete=off spellcheck=false aria-label=\"Recherche\" \
-placeholder=\"Rechercher avec Google ou saisir une adresse\"></form>\
+placeholder=\"Rechercher avec {engine} ou saisir une adresse\"></form>\
 {notice}"
     )
 }
@@ -93,8 +101,18 @@ mod tests {
             field: "#222222",
             dark: true,
             private: false,
+            engine: "Google",
             corner: 1.0,
         }
+    }
+
+    #[test]
+    fn the_engine_name_is_shown_and_cannot_break_out() {
+        let mut own = colors("#000000");
+        own.engine = "\"><script>";
+        let page = html(&own);
+        assert!(!page.contains("<script"));
+        assert!(page.contains("Rechercher avec &quot;&gt;&lt;script&gt; ou"));
     }
 
     #[test]

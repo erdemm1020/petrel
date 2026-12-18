@@ -1,5 +1,7 @@
 #import "browser.h"
 
+#import "websettings.h"
+
 #import "blocker.h"
 #import "favicon.h"
 #import "downloads.h"
@@ -100,6 +102,7 @@ WKUserScript *PrintScript() {
 
   PPalette *_palette;
   POverlay *_overlay;
+  __weak PTab *_childOf, *_lastChild;  // pour ranger à la suite les onglets ouverts depuis le même
   NSTimer *_sweepTimer;
   PDownloadsPanel *_downloadsPanel;
   PInspector *_inspector;
@@ -367,6 +370,7 @@ WKUserScript *PrintScript() {
   // Pas `self` : ce relais est retenu fortement, et garderait en mémoire une fenêtre fermée.
   [content addScriptMessageHandler:PWindows.shared name:@"petrelPrint"];
   configuration.userContentController = content;
+  ApplyConfigurationSettings(configuration);
   PWebView *web = [[PWebView alloc] initWithFrame:_webCard.bounds configuration:configuration];
   __weak PBrowser *weakSelf = self;
   __weak PWebView *weakWeb = web;
@@ -374,8 +378,7 @@ WKUserScript *PrintScript() {
   web.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
   web.navigationDelegate = self;
   web.UIDelegate = self;
-  web.allowsBackForwardNavigationGestures = YES;
-  web.allowsMagnification = YES;
+  ApplyWebSettings(web);
   return web;
 }
 
@@ -384,6 +387,10 @@ WKUserScript *PrintScript() {
   tab.failedURL = nil;
   if ([tab.internalPage isEqualToString:@"history"]) {
     [self loadHistoryPage:tab query:tab.internalQuery ?: @""];
+    return;
+  }
+  if (!tab.isPrivate && [Setting(@"newtab.page") isEqualToString:@"blank"]) {  // « Nouvel onglet montre : rien »
+    [tab.web loadHTMLString:@"<!doctype html><meta name=color-scheme content='light dark'>" baseURL:nil];
     return;
   }
   [tab.web loadHTMLString:[_theme startPageHTMLPrivate:tab.isPrivate] baseURL:nil];
@@ -487,7 +494,15 @@ WKUserScript *PrintScript() {
   PTab *tab = [[PTab alloc] initWithURL:url title:nil];
   tab.isPrivate = priv;
   tab.delegate = self;
-  [_tabs addObject:tab];
+  NSUInteger at = _tabs.count;
+  if ([Setting(@"tabs.position") isEqualToString:@"next"] && _selected && [_tabs containsObject:_selected]) {
+    // Après l'onglet regardé, et après ceux qu'il a déjà ouverts : leur ordre est gardé.
+    PTab *after = _childOf == _selected && _lastChild && [_tabs containsObject:_lastChild] ? _lastChild : _selected;
+    at = MAX([_tabs indexOfObject:after] + 1, [self pinnedCount]);
+    _childOf = _selected;
+    _lastChild = tab;
+  }
+  [_tabs insertObject:tab atIndex:at];
   [_layout tabsChanged:YES];
   [self relayoutAnimated:YES];
   if (select) [self selectTab:tab];
@@ -510,6 +525,7 @@ WKUserScript *PrintScript() {
     return;
   }
   [self closeFind];
+  _childOf = nil;  // on a changé d'onglet : la suite reprend juste après celui qu'on regarde
   PTab *old = _selected;
   old.lastActive = NSDate.date;
   tab.lastActive = NSDate.date;
@@ -535,7 +551,12 @@ WKUserScript *PrintScript() {
   if (tab == _lastPublic) _lastPublic = nil;
   if (tab.isPrivate) [PWindows.shared dropPrivateIfUnused];
   if (_tabs.count == 0) {  // dernier onglet : on ferme la fenêtre ; si c'était la seule, la session repart à neuf
-    [_window close];
+    if ([Setting(@"tabs.lastClose") isEqualToString:@"keep"]) {  // ou un onglet neuf le remplace
+      _selected = nil;
+      [self newTab:nil];
+    } else {
+      [_window close];
+    }
     return;
   }
   [_layout tabsChanged:YES];
@@ -555,7 +576,29 @@ WKUserScript *PrintScript() {
 }
 
 - (void)newTab:(id)sender {
-  [self openTab:nil select:YES];
+  NSURL *home = [Setting(@"newtab.page") isEqualToString:@"home"] ? HomeURL() : nil;
+  [self openTab:home select:YES];
+}
+
+- (void)goHome:(id)sender {
+  NSURL *home = HomeURL();
+  if (home) {
+    [self navigateInput:home.absoluteString];
+  } else {
+    [self toast:@"Choisis ta page d’accueil : Réglages > Onglets" symbol:@"house" top:NO action:nil];
+  }
+}
+
+// Un réglage vient de changer : les vues ouvertes suivent sans attendre.
+- (void)settingChanged:(NSString *)key {
+  BOOL startPage = !key.length || [key hasPrefix:@"search."] || [key hasPrefix:@"newtab."];
+  for (PTab *tab in _tabs) {
+    if (!tab.web) continue;
+    ApplyWebSettings(tab.web);
+    if (startPage && tab.showsStartPage && !tab.internalPage) [self loadStartPage:tab];
+  }
+  if (!key.length || [key hasPrefix:@"inspector."]) [_inspector reloadDockSetting];
+  [self refreshFavorites];
 }
 
 - (void)newPrivateTab:(id)sender {
@@ -810,6 +853,7 @@ WKUserScript *PrintScript() {
     SetSetting(@"update.available", @"");
     if (Headless()) return;  // en test invisible, rien ne doit se rouvrir
     PRelaunchAfterExit();
+    PWindows.shared.relaunching = YES;
     [NSApp terminate:nil];
   });
 }
@@ -1270,6 +1314,7 @@ WKUserScript *PrintScript() {
 
 - (void)copyAddress:(id)sender {
   NSString *address = PublicAddress(_selected.url.absoluteString ?: @"");
+  if (SettingOn(@"links.clean")) address = Own(petrel_clean_link(address.UTF8String));
   if (!address.length || [address isEqualToString:@"about:blank"]) {
     Beep();
     return;
@@ -1524,10 +1569,21 @@ WKUserScript *PrintScript() {
 
 #pragma mark - WKNavigationDelegate
 
+static NSURLRequest *WithoutTrackers(NSURLRequest *request) {
+  NSString *address = request.URL.absoluteString;
+  NSString *clean = address ? Own(petrel_clean_link(address.UTF8String)) : nil;
+  NSURL *url = clean && ![clean isEqualToString:address] ? [NSURL URLWithString:clean] : nil;
+  if (!url) return request;
+  NSMutableURLRequest *other = [request mutableCopy];
+  other.URL = url;
+  return other;
+}
+
 - (void)webView:(WKWebView *)web
     decidePolicyForNavigationAction:(WKNavigationAction *)action
                         preferences:(WKWebpagePreferences *)preferences
                     decisionHandler:(void (^)(WKNavigationActionPolicy, WKWebpagePreferences *))handler {
+  ApplyPageSettings(preferences);
   if ([_inspector blocksScripts:web]) preferences.allowsContentJavaScript = NO;
   [self webView:web
       decidePolicyForNavigationAction:action
@@ -1552,11 +1608,24 @@ WKUserScript *PrintScript() {
     handler(WKNavigationActionPolicyDownload);
     return;
   }
-  // ⌘+clic sur un lien : nouvel onglet sans quitter la page. Avec ⇧, on y va.
-  if (action.navigationType == WKNavigationTypeLinkActivated && (action.modifierFlags & NSEventModifierFlagCommand) &&
-      IsWebScheme(scheme)) {
+  NSURLRequest *request = action.request;
+  BOOL clicked = action.navigationType == WKNavigationTypeLinkActivated && IsWebScheme(scheme);
+  if (clicked && SettingOn(@"links.clean")) request = WithoutTrackers(request);
+  // ⌘+clic sur un lien : nouvel onglet sans quitter la page. ⇧ inverse le réglage « devant / derrière ».
+  if (clicked && (action.modifierFlags & NSEventModifierFlagCommand)) {
     handler(WKNavigationActionPolicyCancel);
-    [self openLink:action.request from:web select:(action.modifierFlags & NSEventModifierFlagShift) != 0];
+    BOOL front = [Setting(@"tabs.front") isEqualToString:@"1"];
+    [self openLink:request from:web select:front != ((action.modifierFlags & NSEventModifierFlagShift) != 0)];
+    return;
+  }
+  // Un lien nettoyé se recharge sans ses traceurs, dans la même page ou un nouvel onglet.
+  if (request != action.request && (!action.targetFrame || action.targetFrame.isMainFrame)) {
+    handler(WKNavigationActionPolicyCancel);
+    if (action.targetFrame) {
+      [web loadRequest:request];
+    } else {
+      [self openLink:request from:web select:YES];
+    }
     return;
   }
   if (!url || IsWebScheme(scheme)) {
@@ -2066,6 +2135,37 @@ static void CollectViews(NSView *root, NSString *className, NSMutableArray<NSVie
               : [arg isEqualToString:@"enter"] ? @selector(insertNewline:)
                                                : @selector(cancelOperation:);
     if ([responder isKindOfClass:NSTextView.class]) [(NSTextView *)responder doCommandBySelector:sel];
+  } else if ([name isEqualToString:@"choisir"] || [name isEqualToString:@"champ"]) {
+    // choisir:clé=N — comme un clic sur le N-ième choix ; champ:clé — donne la main à ce champ
+    NSArray<NSString *> *pair = [arg componentsSeparatedByString:@"="];
+    NSMutableArray<NSView *> *views = [NSMutableArray array];
+    for (NSString *kind in @[ @"NSSegmentedControl", @"NSPopUpButton", @"NSTextField", @"PPillButton" ]) {
+      CollectViews(_overlay, kind, views);
+    }
+    for (NSView *view in views) {
+      if (![view.identifier isEqualToString:pair.firstObject]) continue;
+      NSControl *control = (NSControl *)view;
+      if ([name isEqualToString:@"champ"]) {
+        [_window makeFirstResponder:control];
+      } else if ([control isKindOfClass:NSClassFromString(@"PPillButton")]) {
+        [(NSButton *)control performClick:nil];
+      } else {
+        NSInteger index = pair.lastObject.integerValue;
+        if ([control isKindOfClass:NSPopUpButton.class]) {
+          [(NSPopUpButton *)control selectItemAtIndex:index];
+        } else {
+          ((NSSegmentedControl *)control).selectedSegment = index;
+        }
+        [control sendAction:control.action to:control.target];
+      }
+      fprintf(stderr, "%s [%s]\n", name.UTF8String, pair.firstObject.UTF8String);
+      break;
+    }
+  } else if ([name isEqualToString:@"saisie"]) {  // saisie:texte — dans le champ qui a la main
+    id responder = _window.firstResponder;
+    if ([responder isKindOfClass:NSTextView.class]) {
+      [(NSTextView *)responder insertText:arg replacementRange:NSMakeRange(NSNotFound, 0)];
+    }
   } else if ([name isEqualToString:@"find"]) {  // find:texte
     [self findInPage:nil];
     [_find setQuery:arg];

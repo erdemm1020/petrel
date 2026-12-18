@@ -8,7 +8,7 @@ use std::ptr;
 
 use crate::memory;
 use crate::{
-    blocker, bookmarks, downloads, history, history_page, inspector, json, keepass, omnibox,
+    blocker, bookmarks, downloads, history, history_page, inspector, json, keepass, links, omnibox,
     recovery, start_page, store, style, update, zoom,
 };
 
@@ -124,7 +124,60 @@ pub unsafe extern "C" fn petrel_keepass_save(
 /// `input` doit être NULL ou une chaîne C terminée par NUL.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn petrel_resolve(input: *const c_char) -> *mut c_char {
-    give(omnibox::resolve(&unsafe { text(input) }))
+    let input = unsafe { text(input) };
+    let (_, template) = engine();
+    let store = store::global();
+    let words = match store.get("search.keywords") {
+        Some("0") => Vec::new(),
+        _ => omnibox::keywords(store.get("search.mywords").unwrap_or("")),
+    };
+    give(omnibox::resolve_with(&input, &template, &words))
+}
+
+/// Le moteur de recherche choisi : son nom et son adresse.
+fn engine() -> (String, String) {
+    let store = store::global();
+    let engine = omnibox::engine(
+        store.get("search.engine").unwrap_or(""),
+        store.get("search.custom").unwrap_or(""),
+    );
+    (engine.name.to_owned(), engine.template.to_owned())
+}
+
+/// Le nom du moteur de recherche choisi.
+#[unsafe(no_mangle)]
+pub extern "C" fn petrel_search_name() -> *mut c_char {
+    give(engine().0)
+}
+
+/// `url` est-elle une recherche du moteur choisi ?
+///
+/// # Safety
+/// `url` doit être NULL ou une chaîne C terminée par NUL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn petrel_is_search(url: *const c_char) -> c_int {
+    let url = unsafe { text(url) };
+    c_int::from(omnibox::is_search(&url, &engine().1))
+}
+
+/// L'adresse sans ses traceurs de clics.
+///
+/// # Safety
+/// `url` doit être NULL ou une chaîne C terminée par NUL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn petrel_clean_link(url: *const c_char) -> *mut c_char {
+    give(links::clean(&unsafe { text(url) }))
+}
+
+/// Oublie les pages plus anciennes que le réglage « garder l'historique ».
+#[unsafe(no_mangle)]
+pub extern "C" fn petrel_history_prune() {
+    let days = store::global()
+        .get("history.keep")
+        .and_then(|value| value.parse::<u64>().ok());
+    if let Some(days) = days.filter(|days| *days > 0) {
+        history::global().forget_older(days, history::now());
+    }
 }
 
 /// Forme courte d'une adresse (`example.com`).
@@ -198,6 +251,7 @@ pub unsafe extern "C" fn petrel_start_page(
         field: &field,
         dark: dark != 0,
         private: private != 0,
+        engine: &engine().0,
         corner,
     }))
 }
@@ -209,6 +263,9 @@ pub unsafe extern "C" fn petrel_start_page(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn petrel_history_visit(url: *const c_char, title: *const c_char) {
     let (url, title) = unsafe { (text(url), text(title)) };
+    if store::global().get("history.keep") == Some("0") {
+        return; // « ne rien garder »
+    }
     history::global().visit(&url, &title, history::now());
 }
 
@@ -399,6 +456,7 @@ pub unsafe extern "C" fn petrel_history_page(
             field: &field,
             dark: dark != 0,
             private: false,
+            engine: "",
             corner,
         },
         &entries,
