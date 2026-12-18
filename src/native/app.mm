@@ -144,6 +144,7 @@ constexpr NSEventModifierFlags kCtrlShift = NSEventModifierFlagControl | NSEvent
   AddItem(tabs, @"Onglet précédent", @selector(previousTab:), @"\t", b, kCtrlShift);
   [tabs addItem:NSMenuItem.separatorItem];
   AddItem(tabs, @"Épingler l’onglet", @selector(togglePinCurrent:), @"", b);
+  AddItem(tabs, @"Endormir les autres onglets", @selector(sleepOtherTabs:), @"", b);
   [tabs addItem:NSMenuItem.separatorItem];
   for (NSInteger i = 1; i <= 9; i++) {
     NSString *title = i == 9 ? @"Dernier onglet" : [NSString stringWithFormat:@"Onglet %ld", (long)i];

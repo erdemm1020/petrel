@@ -1,3 +1,4 @@
+#import "memory.h"
 #import "widgets.h"
 
 #import "keepass.h"
@@ -606,6 +607,11 @@ NSTextField *Label(CGFloat size, NSFontWeight weight) {
 
   NSString *title = tab.displayTitle;
   self.toolTip = title;
+  // La mémoire n'est lue qu'au survol : rien ne mesure en continu.
+  if (_hover && ![Setting(@"memory.hover") isEqualToString:@"0"]) {
+    NSString *memory = MemoryState(tab);
+    if (memory.length) self.toolTip = [NSString stringWithFormat:@"%@ · %@", title, memory];
+  }
   _title.stringValue = title;
   _title.textColor = _selected ? _theme.text : _theme.dim;
   _title.alphaValue = tab.dormant ? 0.62 : 1.0;

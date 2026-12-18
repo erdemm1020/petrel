@@ -7,8 +7,10 @@ pas de moteur embarqué, donc une application d'environ 3 Mo (Apple Silicon et I
 
 - **Adresse entière** dans la barre, le domaine mis en avant.
 - **Plusieurs fenêtres** (⌘N), rouvertes au lancement suivant.
-- **Onglets** qui s'endorment quand on ne s'en sert plus (déchargés après 10 minutes par défaut), et
+- **Onglets** qui s'endorment quand on ne s'en sert plus (après 5 minutes par défaut), et
   **onglets épinglés**.
+- **Mémoire visible** : au survol d'un onglet, dans la palette, et dans **Réglages > Mémoire** avec un
+  bouton « Endormir les autres ». Rien ne mesure en continu.
 - **Bloqueur de publicités et de pisteurs**, désactivable site par site.
 - **Inspecteur** intégré (⌥⌘I ou clic droit), fait maison : arbre modifiable avec recherche, règles CSS et
   modèle de boîte, console avec filtres et `$0`, réseau avec statut, réponse et chronologie. Rien n'est

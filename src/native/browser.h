@@ -45,6 +45,10 @@
 @property(nonatomic, readonly) BOOL downloadsShowing;
 - (PTab *)tabForWebView:(WKWebView *)web;
 - (void)openURLs:(NSArray<NSURL *> *)urls;
+// Endort un onglet qu'on ne regarde pas, sauf s'il charge, joue du son ou de la vidéo, ou filme.
+- (void)discardIfQuiet:(PTab *)tab done:(void (^)(BOOL slept))done;
+- (void)sleepOtherTabs:(id)sender;  // tous ceux qu'on ne regarde pas, dans toutes les fenêtres
+- (void)memoryChanged;  // la page « Mémoire » des réglages se relit
 - (void)printRequestedBy:(WKWebView *)web;  // la page a appelé window.print()
 
 // Onglets.

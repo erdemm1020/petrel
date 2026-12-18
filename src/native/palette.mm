@@ -1,3 +1,4 @@
+#import "memory.h"
 #import "palette.h"
 
 #import "layouts.h"
@@ -201,6 +202,7 @@ BOOL Matches(NSString *haystack, NSString *query) {
   add(@"Fermer l’onglet", @"⌘W", @"xmark", ^{ [browser closeCurrentTab:nil]; });
   add(@"Épingler ou détacher l’onglet", @"Onglets", @"pin", ^{ [browser togglePinCurrent:nil]; });
   add(@"Inspecteur", @"⌥⌘I", @"wrench.and.screwdriver", ^{ [browser toggleInspector:nil]; });
+  add(@"Endormir les autres onglets", @"Mémoire", @"moon.zzz", ^{ [browser sleepOtherTabs:nil]; });
   add(@"Copier l’adresse de la page", @"⇧⌘C", @"doc.on.doc", ^{ [browser copyAddress:nil]; });
   add(@"Imprimer", @"⌘P", @"printer", ^{ [browser printPage:nil]; });
   add(@"Bloquer les pubs sur ce site (oui / non)", @"Bloqueur", @"shield.lefthalf.filled", ^{ [browser toggleBlockerHere:nil]; });
@@ -252,7 +254,11 @@ BOOL Matches(NSString *haystack, NSString *query) {
     PPaletteItem *item = [[PPaletteItem alloc] init];
     item.title = tab.displayTitle;
     NSString *kind = tab == browser.selected ? @"Onglet actuel" : @"Onglet";
-    item.subtitle = tab.host.length ? [NSString stringWithFormat:@"%@ · %@", kind, tab.host] : kind;
+    NSMutableArray<NSString *> *about = [NSMutableArray arrayWithObject:kind];
+    if (tab.host.length) [about addObject:tab.host];
+    NSString *memory = MemoryState(tab);
+    if (memory.length) [about addObject:memory];
+    item.subtitle = [about componentsJoinedByString:@" · "];
     item.symbol = tab.showsStartPage ? @"sparkle" : @"square.on.square";
     PTab *captured = tab;
     item.action = ^{ [browser selectTab:captured]; };

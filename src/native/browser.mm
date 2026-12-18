@@ -14,6 +14,7 @@
 #import "overlay.h"
 #import "palette.h"
 #import "windows.h"
+#import "memory.h"
 
 using namespace petrel;
 
@@ -429,22 +430,40 @@ WKUserScript *PrintScript() {
 }
 
 - (void)sweepInactiveTabs {
-  NSInteger minutes = [(Setting(@"discard.minutes") ?: @"10") integerValue];
+  NSInteger minutes = [(Setting(@"discard.minutes") ?: @"5") integerValue];
   if (minutes <= 0) return;
   NSDate *limit = [NSDate dateWithTimeIntervalSinceNow:-minutes * 60.0];
   for (PTab *tab in [_tabs copy]) {
-    if (tab == _selected || !tab.web || tab.loading) continue;
     if ([tab.lastActive compare:limit] == NSOrderedDescending) continue;
-    if (tab.web.cameraCaptureState != WKMediaCaptureStateNone ||
-        tab.web.microphoneCaptureState != WKMediaCaptureStateNone) {
-      continue;
-    }
-    __weak PBrowser *weakSelf = self;
-    [tab.web requestMediaPlaybackStateWithCompletionHandler:^(WKMediaPlaybackState state) {
-      if (state == WKMediaPlaybackStatePlaying || tab == weakSelf.selected) return;
-      [tab discard];
-    }];
+    [self discardIfQuiet:tab done:nil];
   }
+}
+
+- (void)discardIfQuiet:(PTab *)tab done:(void (^)(BOOL slept))done {
+  if (tab == _selected || !tab.web || tab.loading || tab.web.cameraCaptureState != WKMediaCaptureStateNone ||
+      tab.web.microphoneCaptureState != WKMediaCaptureStateNone) {
+    if (done) done(NO);
+    return;
+  }
+  __weak PBrowser *weakSelf = self;
+  [tab.web requestMediaPlaybackStateWithCompletionHandler:^(WKMediaPlaybackState state) {
+    BOOL sleep = state != WKMediaPlaybackStatePlaying && tab != weakSelf.selected;
+    if (sleep) [tab discard];
+    if (done) done(sleep);
+  }];
+}
+
+- (void)sleepOtherTabs:(id)sender {
+  __weak PBrowser *weakSelf = self;
+  [PWindows.shared sleepOthers:^(NSUInteger count, uint64_t freed) {
+    NSString *text = @"Aucun onglet à endormir";
+    if (count) {
+      text = count == 1 ? @"1 onglet endormi" : [NSString stringWithFormat:@"%lu onglets endormis", (unsigned long)count];
+      if (freed) text = [text stringByAppendingFormat:@" · environ %@ libérés", MemoryLabel(freed)];
+    }
+    [weakSelf toast:text symbol:@"moon.zzz" top:NO action:nil];
+    [weakSelf memoryChanged];
+  }];
 }
 
 - (PTab *)tabForWebView:(WKWebView *)web {
@@ -1409,6 +1428,7 @@ WKUserScript *PrintScript() {
 }
 
 - (void)showSettings:(id)sender { [self presentOverlay:POverlayModeSettings]; }
+- (void)memoryChanged { [_overlay memoryChanged]; }
 - (void)showTutorial:(id)sender { [self presentOverlay:POverlayModeOnboarding]; }
 
 - (void)clearHistory:(id)sender {
@@ -1940,6 +1960,40 @@ static void CollectViews(NSView *root, NSString *className, NSMutableArray<NSVie
     for (PTab *tab in [_tabs copy]) {
       if (tab != _selected) [tab discard];
     }
+  } else if ([name isEqualToString:@"memoire"]) {
+    for (PBrowser *browser in PWindows.shared.all) {
+      for (PTab *tab in browser.tabs) {
+        fprintf(stderr, "memoire %s%s = %s\n", tab == browser.selected ? "*" : "", tab.displayTitle.UTF8String,
+                MemoryState(tab).UTF8String);
+      }
+    }
+  } else if ([name isEqualToString:@"survol"]) {  // survol : la bulle de chaque onglet quand on passe dessus
+    NSMutableArray<NSView *> *views = [NSMutableArray array];
+    CollectViews(_chromeHost, @"PTabItemView", views);
+    NSEvent *event = [NSEvent enterExitEventWithType:NSEventTypeMouseEntered location:NSZeroPoint modifierFlags:0
+                                           timestamp:NSProcessInfo.processInfo.systemUptime
+                                        windowNumber:_window.windowNumber context:nil eventNumber:0 trackingNumber:0
+                                            userData:nil];
+    for (NSView *view in views) {
+      [view mouseEntered:event];
+      fprintf(stderr, "bulle [%s]\n", view.toolTip.UTF8String);
+      [view mouseExited:event];
+    }
+  } else if ([name isEqualToString:@"endormir"]) {
+    [self sleepOtherTabs:nil];
+  } else if ([name isEqualToString:@"bouton"]) {  // bouton:Titre — dans les réglages ouverts
+    NSMutableArray<NSView *> *views = [NSMutableArray array];
+    CollectViews(_overlay, @"PPillButton", views);
+    for (NSView *view in views) {
+      if (![((NSButton *)view).title isEqualToString:arg]) continue;
+      [(NSButton *)view performClick:nil];
+      fprintf(stderr, "bouton [%s] cliqué\n", arg.UTF8String);
+      break;
+    }
+  } else if ([name isEqualToString:@"textes"]) {  // les libellés des réglages ouverts
+    NSMutableArray<NSView *> *views = [NSMutableArray array];
+    CollectViews(_overlay, @"NSTextField", views);
+    for (NSView *view in views) fprintf(stderr, "texte [%s]\n", ((NSTextField *)view).stringValue.UTF8String);
   } else if ([name isEqualToString:@"vers"]) {  // vers:N : comme un clic sur la N-ième fenêtre
     NSArray<PBrowser *> *all = PWindows.shared.all;
     if ((NSUInteger)arg.integerValue < all.count) PWindows.shared.current = all[(NSUInteger)arg.integerValue];

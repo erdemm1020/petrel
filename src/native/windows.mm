@@ -3,6 +3,7 @@
 #import "blocker.h"
 #import "browser.h"
 #import "downloads.h"
+#import "memory.h"
 
 using namespace petrel;
 
@@ -126,6 +127,36 @@ using namespace petrel;
 
 - (void)openURLs:(NSArray<NSURL *> *)urls {
   [_current openURLs:urls];
+}
+
+- (void)sleepOthers:(void (^)(NSUInteger count, uint64_t freed))done {
+  dispatch_group_t group = dispatch_group_create();
+  NSMutableDictionary<NSNumber *, NSNumber *> *bytes = [NSMutableDictionary dictionary];  // processus → mémoire
+  NSMutableArray<NSNumber *> *released = [NSMutableArray array];
+  for (PBrowser *browser in _all) {
+    for (PTab *tab in browser.tabs) {
+      if (tab == browser.selected || tab.dormant) continue;
+      pid_t pid = ProcessOfWeb(tab.web);
+      bytes[@(pid)] = @(FootprintOfProcess(pid));
+      dispatch_group_enter(group);
+      [browser discardIfQuiet:tab done:^(BOOL slept) {
+        if (slept) [released addObject:@(pid)];
+        dispatch_group_leave(group);
+      }];
+    }
+  }
+  dispatch_group_notify(group, dispatch_get_main_queue(), ^{
+    // Un processus que d'autres onglets éveillés utilisent encore n'est pas libéré.
+    NSMutableSet<NSNumber *> *gone = [NSMutableSet setWithArray:released];
+    for (PBrowser *browser in self.all) {
+      for (PTab *tab in browser.tabs) {
+        if (!tab.dormant) [gone removeObject:@(ProcessOfWeb(tab.web))];
+      }
+    }
+    uint64_t freed = 0;
+    for (NSNumber *pid in gone) freed += bytes[pid].unsignedLongLongValue;
+    done(released.count, freed);
+  });
 }
 
 #pragma mark - Session

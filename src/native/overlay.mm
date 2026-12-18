@@ -1,6 +1,9 @@
 #import "overlay.h"
 
 #import "installer.h"
+#import "memory.h"
+#import "tab.h"
+#import "windows.h"
 #import "layouts.h"
 #import "update.h"
 
@@ -292,6 +295,7 @@ static void Fill(NSColor *color, NSRect rect, CGFloat radius) {
   NSMutableArray<PSwatch *> *_swatches;
   NSMutableArray<PLayoutCard *> *_cards;
   BOOL _presented;
+  NSArray<PTab *> *_memoryTabs;  // les lignes de la page « Mémoire »
 }
 
 - (instancetype)initWithBrowser:(PBrowser *)browser mode:(POverlayMode)mode {
@@ -478,7 +482,7 @@ static void Fill(NSColor *color, NSRect rect, CGFloat radius) {
 }
 
 - (void)goToStep:(NSInteger)step {
-  NSInteger last = _mode == POverlayModeSettings ? 2 : kStepCount - 1;
+  NSInteger last = _mode == POverlayModeSettings ? 4 : kStepCount - 1;
   if (_presented) [self showStep:MAX(0, MIN(step, last)) animated:YES];
 }
 
@@ -751,7 +755,7 @@ static NSArray<NSArray<NSString *> *> *Rows(NSString *raw) {
   heading.frame = NSMakeRect(0, 0, w, 40);
   [content addSubview:heading];
 
-  NSSegmentedControl *pages = [self segmented:@[ @"Apparence", @"Interface", @"Protection", @"Général" ]
+  NSSegmentedControl *pages = [self segmented:@[ @"Apparence", @"Interface", @"Protection", @"Général", @"Mémoire" ]
                                      selected:_step
                                        action:@selector(pageChanged:)
                                    identifier:@"page"
@@ -763,7 +767,8 @@ static NSArray<NSArray<NSString *> *> *Rows(NSString *raw) {
     case 0: [self buildAppearancePage:content width:w theme:theme]; break;
     case 1: [self buildInterfacePage:content width:w theme:theme]; break;
     case 2: [self buildProtectionPage:content width:w theme:theme]; break;
-    default: [self buildGeneralPage:content width:w theme:theme]; break;
+    case 3: [self buildGeneralPage:content width:w theme:theme]; break;
+    default: [self buildMemoryPage:content width:w height:h theme:theme]; break;
   }
 }
 
@@ -844,17 +849,6 @@ static NSArray<NSArray<NSString *> *> *Rows(NSString *raw) {
 
 - (void)buildGeneralPage:(NSView *)content width:(CGFloat)w theme:(PTheme *)theme {
   CGFloat y = 100;
-  NSArray<NSString *> *values = @[ @"0", @"5", @"10", @"30" ];
-  NSUInteger index = [values indexOfObject:Setting(@"discard.minutes") ?: @"10"];
-  NSSegmentedControl *sleep = [self segmented:@[ @"Jamais", @"5 min", @"10 min", @"30 min" ]
-                                     selected:index == NSNotFound ? 2 : (NSInteger)index
-                                       action:@selector(sleepChanged:)
-                                   identifier:@"sleep"
-                                        theme:theme];
-  y += [self addRowAt:y title:@"Décharger les onglets inactifs"
-                 hint:@"Libère la mémoire des onglets que tu n’utilises plus."
-              control:sleep content:content width:w theme:theme];
-
   NSArray<NSString *> *known = PKnownUpdate();
   BOOL available = known != nil;
   NSString *version = Own(petrel_version());
@@ -890,6 +884,122 @@ static NSArray<NSArray<NSString *> *> *Rows(NSString *raw) {
   }
 }
 
+// Ce que pèsent les onglets, lu à l'ouverture de la page seulement.
+- (void)buildMemoryPage:(NSView *)content width:(CGFloat)w height:(CGFloat)h theme:(PTheme *)theme {
+  CGFloat y = 100;
+  NSArray<NSString *> *delays = @[ @"0", @"1", @"5", @"10", @"30" ];
+  NSUInteger delay = [delays indexOfObject:Setting(@"discard.minutes") ?: @"5"];
+  NSSegmentedControl *sleep = [self segmented:@[ @"Jamais", @"1 min", @"5 min", @"10 min", @"30 min" ]
+                                     selected:delay == NSNotFound ? 2 : (NSInteger)delay
+                                       action:@selector(sleepChanged:)
+                                   identifier:@"sleep"
+                                        theme:theme];
+  for (NSInteger i = 0; i < sleep.segmentCount; i++) [sleep setWidth:62 forSegment:i];
+  [sleep sizeToFit];
+  y += [self addRowAt:y title:@"Endormir les onglets inactifs" hint:@"Sauf celui qu’on regarde ou qui joue."
+              control:sleep content:content width:w theme:theme];
+
+  NSSegmentedControl *hover = [self segmented:@[ @"Oui", @"Non" ]
+                                     selected:[Setting(@"memory.hover") isEqualToString:@"0"] ? 1 : 0
+                                       action:@selector(hoverMemoryChanged:)
+                                   identifier:@"hover"
+                                        theme:theme];
+  y += [self addRowAt:y title:@"Mémoire au survol d’un onglet" hint:@"Aussi affichée dans la palette (⌘K)."
+              control:hover content:content width:w theme:theme];
+
+  // Les onglets de toutes les fenêtres, les plus lourds d'abord.
+  NSMutableArray<PTab *> *tabs = [NSMutableArray array];
+  NSMutableSet<PTab *> *watched = [NSMutableSet set];
+  NSMutableDictionary<NSValue *, NSNumber *> *weight = [NSMutableDictionary dictionary];
+  NSMutableDictionary<NSNumber *, NSNumber *> *processes = [NSMutableDictionary dictionary];
+  for (PBrowser *browser in PWindows.shared.all) {
+    if (browser.selected) [watched addObject:browser.selected];
+    for (PTab *tab in browser.tabs) {
+      pid_t pid = tab.dormant ? 0 : ProcessOfWeb(tab.web);
+      uint64_t bytes = FootprintOfProcess(pid);
+      if (pid) processes[@(pid)] = @(bytes);
+      weight[[NSValue valueWithNonretainedObject:tab]] = @(bytes);
+      [tabs addObject:tab];
+    }
+  }
+  [tabs sortWithOptions:NSSortStable usingComparator:^NSComparisonResult(PTab *a, PTab *b) {
+    return [weight[[NSValue valueWithNonretainedObject:b]] compare:weight[[NSValue valueWithNonretainedObject:a]]];
+  }];
+  uint64_t pages = 0;
+  for (NSNumber *bytes in processes.allValues) pages += bytes.unsignedLongLongValue;
+
+  PPillButton *all = [[PPillButton alloc] init];
+  all.target = _browser;
+  all.action = @selector(sleepOtherTabs:);
+  [all setTitle:@"Endormir les autres" theme:theme];
+  NSString *total = [NSString stringWithFormat:@"Petrel %@ · pages %@", MemoryLabel(FootprintOfProcess(getpid())),
+                                               pages ? MemoryLabel(pages) : @"0 Mo"];
+  y += [self addRowAt:y title:total hint:@"Lue à l’ouverture de cette page." control:all content:content width:w theme:theme];
+
+  _memoryTabs = tabs;
+  NSUInteger fit = (NSUInteger)MAX(0, floor((h - y - 22) / 36));
+  for (NSUInteger i = 0; i < MIN(tabs.count, fit); i++) {
+    PTab *tab = tabs[i];
+    NSTextField *name = [NSTextField labelWithString:tab.displayTitle];
+    name.font = [NSFont systemFontOfSize:13.5];
+    name.textColor = tab.dormant ? theme.dim : theme.text;
+    name.lineBreakMode = NSLineBreakByTruncatingTail;
+    name.frame = NSMakeRect(0, y + 9, MAX(w - 210, 60), 18);
+    NSTextField *state = Text(MemoryState(tab), [NSFont monospacedDigitSystemFontOfSize:13 weight:NSFontWeightMedium],
+                              theme.dim, NSTextAlignmentRight);
+    state.frame = NSMakeRect(w - 200, y + 9, 90, 18);
+    for (NSView *view in @[ name, state ]) [content addSubview:view];
+    if (!tab.dormant && ![watched containsObject:tab]) {
+      PPillButton *one = [[PPillButton alloc] init];
+      one.target = self;
+      one.action = @selector(sleepOne:);
+      one.tag = (NSInteger)i;
+      [one setTitle:@"Endormir" theme:theme];
+      one.frame = NSMakeRect(w - one.frame.size.width, y + 3, one.frame.size.width, 30);
+      one.layer.cornerRadius = MIN(R(15), 15);
+      [content addSubview:one];
+    }
+    y += 36;
+  }
+  if (tabs.count > fit) {
+    NSTextField *more = Text([NSString stringWithFormat:@"et %lu autres, plus légers ou endormis", (unsigned long)(tabs.count - fit)],
+                             [NSFont systemFontOfSize:12.5], theme.dim);
+    more.frame = NSMakeRect(0, y + 4, w, 18);
+    [content addSubview:more];
+  }
+}
+
+- (void)sleepOne:(NSButton *)sender {
+  if (sender.tag < 0 || sender.tag >= (NSInteger)_memoryTabs.count) return;
+  PTab *tab = _memoryTabs[(NSUInteger)sender.tag];
+  __weak POverlay *weakSelf = self;
+  for (PBrowser *browser in PWindows.shared.all) {
+    if (![browser.tabs containsObject:tab]) continue;
+    [browser discardIfQuiet:tab done:^(BOOL slept) {
+      if (!slept) {
+        [[weakSelf browserRef] toast:@"Cet onglet joue ou charge encore" symbol:@"speaker.wave.2" top:NO action:nil];
+      }
+      [weakSelf memoryChanged];
+    }];
+  }
+}
+
+// La mémoire met un instant à revenir au système : la page se relit juste après.
+- (void)memoryChanged {
+  __weak POverlay *weakSelf = self;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    [weakSelf reloadMemoryPage];
+  });
+}
+
+- (void)reloadMemoryPage {
+  if (_presented && !self.onboarding && _step == 4) [self showStep:_step animated:NO];
+}
+
+- (void)hoverMemoryChanged:(NSSegmentedControl *)sender {
+  SetSetting(@"memory.hover", sender.selectedSegment == 1 ? @"0" : @"1");
+}
+
 - (void)pageChanged:(NSSegmentedControl *)sender {
   [self showStep:sender.selectedSegment animated:YES];
 }
@@ -912,7 +1022,7 @@ static NSArray<NSArray<NSString *> *> *Rows(NSString *raw) {
 }
 
 - (void)sleepChanged:(NSSegmentedControl *)sender {
-  NSArray<NSString *> *values = @[ @"0", @"5", @"10", @"30" ];
+  NSArray<NSString *> *values = @[ @"0", @"1", @"5", @"10", @"30" ];
   SetSetting(@"discard.minutes", values[(NSUInteger)sender.selectedSegment]);
 }
 

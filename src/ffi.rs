@@ -6,6 +6,7 @@ use std::borrow::Cow;
 use std::ffi::{CStr, CString, c_char, c_int};
 use std::ptr;
 
+use crate::memory;
 use crate::{
     blocker, bookmarks, downloads, history, history_page, inspector, json, keepass, omnibox,
     recovery, start_page, store, style, update, zoom,
@@ -133,6 +134,12 @@ pub unsafe extern "C" fn petrel_resolve(input: *const c_char) -> *mut c_char {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn petrel_display(url: *const c_char) -> *mut c_char {
     give(omnibox::display_host(&unsafe { text(url) }))
+}
+
+/// Une quantité de mémoire à afficher (« 52 Mo », « 1,2 Go »), vide pour zéro.
+#[unsafe(no_mangle)]
+pub extern "C" fn petrel_memory_label(bytes: u64) -> *mut c_char {
+    give(memory::label(bytes))
 }
 
 /// Lit un réglage. Rend NULL s'il n'existe pas.

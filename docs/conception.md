@@ -37,7 +37,8 @@ Rust (`src/`) :
 - `ffi.rs` : frontière C. Toute chaîne rendue appartient à Rust.
 
 Objective-C++ (`src/native/`) :
-- `tab` : un onglet ; sans vue web quand il dort (déchargé après N minutes, 10 par défaut).
+- `tab` : un onglet ; sans vue web quand il dort (déchargé après N minutes, 5 par défaut).
+- `memory` : la mémoire d’un onglet (celle de son processus de page), lue à la demande.
 - `windows` : ce qui n'existe qu'une fois (réglages WebKit, bloqueur, téléchargements, session, cible des menus).
 - `browser` : une fenêtre : onglets, navigation, thème, disposition, mises à jour.
 - `layouts` : Classique, Latéral (repliable), Îlot (pilule qui se cache), Zen (palette ⌘K).
@@ -71,6 +72,14 @@ Objective-C++ (`src/native/`) :
 - En quittant, AppKit ferme les fenêtres une à une : la session est écrite avant, puis figée.
 - Fermer une fenêtre parmi d'autres l'oublie ; ⇧⌘T rouvre ses onglets dans la fenêtre restante.
 - Une fenêtre fermée doit quitter la mémoire : rien de ce qu'elle possède (bloc, relais WebKit) ne la retient.
+
+## Mémoire
+- Presque tout est dans les processus de page de WebKit, pas dans Petrel. Endormir un onglet est le seul
+  moyen de la rendre.
+- Aucune mesure en continu : lue au survol d’un onglet, à l’ouverture de la palette et de Réglages > Mémoire.
+- Le processus d’une page vient d’une propriété privée de WebKit ; si elle disparaît, les tailles ne
+  s’affichent plus, le reste marche.
+- Restent éveillés : l’onglet regardé de chaque fenêtre, et ceux qui chargent, jouent ou filment.
 
 ## Bloqueur
 - Trois modes (`blocker.mode`) : `full` (défaut, listes téléchargées + embarquée), `light` (embarquée),

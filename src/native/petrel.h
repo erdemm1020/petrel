@@ -11,6 +11,7 @@
 extern "C" {
 char *petrel_resolve(const char *input);
 char *petrel_display(const char *url);
+char *petrel_memory_label(uint64_t bytes);
 char *petrel_setting_get(const char *key);
 void petrel_setting_set(const char *key, const char *value);
 char *petrel_start_page(const char *background, const char *text, const char *dim,

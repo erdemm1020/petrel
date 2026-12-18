@@ -16,6 +16,7 @@ typedef NS_ENUM(NSInteger, POverlayMode) {
 - (void)themeChanged;
 - (void)layoutChanged;
 - (void)blockerChanged;
+- (void)memoryChanged;  // un onglet vient de s'endormir : la page « Mémoire » se relit
 - (void)styleChanged;
 - (void)goToStep:(NSInteger)step;  // pour les captures et les tests
 @end

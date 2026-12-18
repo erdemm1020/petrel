@@ -27,6 +27,8 @@
 - (void)saveSession;
 - (void)quit;  // écrit la session une dernière fois
 - (void)scheduleSave;
+// Endort les onglets qu'on ne regarde pas ; rend leur nombre et la mémoire qu'ils prenaient.
+- (void)sleepOthers:(void (^)(NSUInteger count, uint64_t freed))done;
 - (void)each:(void (^)(PBrowser *browser))block;
 @end
 
