@@ -7,6 +7,22 @@
 
 using namespace petrel;
 
+namespace petrel {
+
+NSURL *FreeDownloadURL(NSString *name) {
+  NSURL *folder = [NSFileManager.defaultManager URLsForDirectory:NSDownloadsDirectory inDomains:NSUserDomainMask].firstObject;
+  NSString *stem = name.stringByDeletingPathExtension, *ext = name.pathExtension;
+  NSURL *file = [folder URLByAppendingPathComponent:name];
+  for (int n = 2; [NSFileManager.defaultManager fileExistsAtPath:file.path]; n++) {
+    NSString *numbered = ext.length ? [NSString stringWithFormat:@"%@ %d.%@", stem, n, ext]
+                                    : [NSString stringWithFormat:@"%@ %d", stem, n];
+    file = [folder URLByAppendingPathComponent:numbered];
+  }
+  return file;
+}
+
+}  // namespace petrel
+
 @implementation PWindows {
   NSMutableArray<PBrowser *> *_all;
   WKWebViewConfiguration *_config;
@@ -208,15 +224,8 @@ using namespace petrel;
     decideDestinationUsingResponse:(NSURLResponse *)response
                  suggestedFilename:(NSString *)suggestedFilename
                  completionHandler:(void (^)(NSURL *))handler {
-  NSURL *folder = [NSFileManager.defaultManager URLsForDirectory:NSDownloadsDirectory inDomains:NSUserDomainMask].firstObject;
   NSString *name = suggestedFilename.lastPathComponent.length ? suggestedFilename.lastPathComponent : @"téléchargement";
-  NSString *stem = name.stringByDeletingPathExtension, *ext = name.pathExtension;
-  NSURL *destination = [folder URLByAppendingPathComponent:name];
-  for (int n = 2; [NSFileManager.defaultManager fileExistsAtPath:destination.path]; n++) {
-    NSString *numbered = ext.length ? [NSString stringWithFormat:@"%@ %d.%@", stem, n, ext]
-                                    : [NSString stringWithFormat:@"%@ %d", stem, n];
-    destination = [folder URLByAppendingPathComponent:numbered];
-  }
+  NSURL *destination = FreeDownloadURL(name);
   PBrowser *owner = nil;
   PTab *source = nil;
   for (PBrowser *browser in _all) {

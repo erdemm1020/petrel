@@ -29,7 +29,7 @@ Rust (`src/`) :
 - `update.rs` : compare la version installée à la dernière publication GitHub, reconstruit l'adresse de
   l'archive.
 - `blocker.rs` : liste embarquée et conversion des listes au format Adblock en règles WebKit.
-- `inspector.rs` + `inspector/` : interface de l'inspecteur et scripts placés dans la page.
+- `inspector.rs` + `inspector/` : interface de l'inspecteur et scripts placés dans la page (voir « Inspecteur »).
 - `recovery.rs` : détecte un arrêt brutal (drapeau `running`, compteur `crashes`).
 - `style.rs` : réglages d'apparence (arrondis, densité, animations, texte). Chaque réglage est une liste
   de choix avec un coefficient ; la coque multiplie ses valeurs de base (`R()` rayons, `S()` tailles,
@@ -89,18 +89,21 @@ Objective-C++ (`src/native/`) :
   Ils visent `^https?:` car WebKit n'applique pas les exceptions à une règle au filtre universel.
 
 ## Inspecteur
-- Panneau sous la page : une seconde WebView à magasin éphémère, avec notre HTML (CSP sans réseau).
-- L'agent qui lit le document tourne dans un `WKContentWorld` isolé. La console recopie le monde de la
-  page, seulement quand l'inspecteur est ouvert ; la page peut donc y écrire ce qu'elle veut, et tout est
-  affiché comme du texte.
-- `ui.js` est inséré dans `ui.html` par `inspector.rs` : une seule page, sans rien à charger.
-- L'agent n'écrit dans la page que ce qui est demandé (attribut, texte, style, masquage, suppression).
+- Panneau sous la page ou à droite : une seconde WebView à magasin éphémère, avec notre HTML (CSP sans
+  réseau). Rien n'existe tant qu'il est fermé.
+- `inspector.rs` assemble l'interface (`ui/`, un fichier par onglet) et l'agent (`agent/`) en deux textes.
+- L'agent qui lit et modifie le document tourne dans un `WKContentWorld` isolé. La recopie de la console
+  (`hook.js`) tourne dans le monde de la page, seulement quand l'inspecteur est ouvert ; la page peut donc y
+  écrire ce qu'elle veut, et tout est affiché comme du texte.
+- L'agent n'écrit dans la page que ce qui est demandé, et garde de quoi défaire chaque changement du document.
   `$0` passe par un attribut posé le temps d'une évaluation, les deux mondes partageant le document.
-- Réseau : les mesures de l'API Performance, complétées par `fetch` et `XMLHttpRequest` que `console.js`
-  enveloppe tant que l'inspecteur est ouvert (méthode, statut, en-têtes, 20 000 caractères de réponse).
-- Limites : pas de débogueur ; statut et contenu seulement pour `fetch` et XHR faits après l'ouverture
-  (recharger pour tout voir) ; les requêtes bloquées n'apparaissent pas ; les feuilles de style d'un
-  autre site sont illisibles.
+- Ce que la page ne sait pas faire est natif (`inspector_data.mm`) : cookies `HttpOnly`, données du site,
+  captures, pipette, fichiers dans Téléchargements, certificat, lecture d'un source d'un autre site (session
+  éphémère, sans cookies).
+- Écran simulé, identité, couleurs, média et blocage du JavaScript sont remis à zéro à la fermeture.
+- Limites : pas de débogueur (WebKit ne l'ouvre pas aux applications) ; statut et contenu seulement pour
+  `fetch` et XHR faits après l'ouverture ; les requêtes bloquées n'apparaissent pas ; les règles d'une
+  feuille de style d'un autre site sont illisibles.
 
 ## Navigation
 - **Onglet privé (⌘⇧N)** : `WKWebsiteDataStore.nonPersistentDataStore` partagé par les onglets privés,

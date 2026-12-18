@@ -12,9 +12,16 @@ pas de moteur embarqué, donc une application d'environ 3 Mo (Apple Silicon et I
 - **Mémoire visible** : au survol d'un onglet, dans la palette, et dans **Réglages > Mémoire** avec un
   bouton « Endormir les autres ». Rien ne mesure en continu.
 - **Bloqueur de publicités et de pisteurs**, désactivable site par site.
-- **Inspecteur** intégré (⌥⌘I ou clic droit), fait maison : arbre modifiable avec recherche, règles CSS et
-  modèle de boîte, console avec filtres et `$0`, réseau avec statut, réponse et chronologie. Rien n'est
-  chargé tant qu'il est fermé.
+- **Inspecteur** intégré (⌥⌘I ou clic droit), fait maison, en bas ou à droite :
+  - *Éléments* : arbre modifiable, HTML, règles CSS cochables et éditables, styles calculés, boîte,
+    accessibilité et contraste, annulation, capture d'un élément ;
+  - *Console* : filtre, complétion, tableaux, groupes, chronos, `$0 $_ $$ $x` ;
+  - *Réseau* : fetch, XHR, WebSocket, temps détaillés, cURL, rejouer, export HAR ;
+  - *Sources* : fichiers mis en forme, recherche partout ;
+  - *Stockage* : cookies, localStorage, IndexedDB, caches ;
+  - *Analyse* : vitesse, accessibilité, sécurité, référencement ;
+  - *Outils* : écran de téléphone ou tablette, autre navigateur, sombre ou clair, impression, sans
+    JavaScript, grille, règle, pipette, captures PNG et PDF.
 - **Impression** (⌘P).
 - **Réglages rapides** (roue en haut à droite) : zoom, thème, disposition, bloqueur.
 - **Zoom** : une taille pour toutes les pages, et celle d'un site retenue (⌘+ / ⌘−, ⌘0 pour revenir).

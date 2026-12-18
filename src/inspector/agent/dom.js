@@ -1,6 +1,6 @@
 // Code exécuté dans la page inspectée, dans un monde JavaScript à part : la page ne le voit pas et ne
 // peut pas le modifier. Il lit le document, surligne, et n'y écrit que ce que l'utilisateur demande.
-globalThis.__petrelInspector ||= (() => {
+// Le document : arbre, surlignage, recherche, modifications.
   const nodes = new Map(); // id → nœud
   const ids = new WeakMap(); // nœud → id
   const hidden = new WeakMap(); // élément masqué → visibilité d'avant
@@ -27,6 +27,7 @@ globalThis.__petrelInspector ||= (() => {
   const cut = (text, max) => (text.length > max ? text.slice(0, max) + '…' : text);
   const shown = (node) =>
     node !== frame &&
+    node.localName !== 'petrel-overlay' &&
     (node.nodeType === 1 || (node.nodeType === 3 && node.nodeValue.trim()) || node.nodeType === 8);
   const childrenOf = (node) => [...(node.shadowRoot?.childNodes || []), ...node.childNodes].filter(shown);
 
@@ -89,88 +90,6 @@ globalThis.__petrelInspector ||= (() => {
   const at = ({ x, y }) => {
     const node = document.elementFromPoint(x, y);
     return node ? path(node) : null;
-  };
-
-  // Les règles des feuilles de style qui visent l'élément, dans l'ordre d'application.
-  const rules = (node) => {
-    const list = [];
-    let unreadable = 0;
-    const matches = (selector) => {
-      try {
-        return node.matches(selector);
-      } catch {
-        return false;
-      }
-    };
-    const visit = (all, context) => {
-      for (const rule of all) {
-        if (list.length >= 100) return;
-        if (rule.styleSheet !== undefined) {
-          read(rule.styleSheet, context);
-        } else if (rule.selectorText !== undefined) {
-          if (matches(rule.selectorText)) {
-            list.push({ selector: cut(rule.selectorText, 300), css: cut(rule.style.cssText, 1000), context });
-          }
-          if (rule.cssRules?.length) visit(rule.cssRules, context);
-        } else if (rule.media !== undefined) {
-          if (matchMedia(rule.media.mediaText).matches) visit(rule.cssRules, `@media ${rule.media.mediaText}`);
-        } else if (rule.cssRules) {
-          const unsupported = rule instanceof CSSSupportsRule && !CSS.supports(rule.conditionText);
-          if (!unsupported) visit(rule.cssRules, context);
-        }
-      }
-    };
-    const read = (sheet, context) => {
-      try {
-        if (sheet && !sheet.disabled) visit(sheet.cssRules, context);
-      } catch {
-        unreadable++; // feuille d'un autre site : le navigateur en interdit la lecture
-      }
-    };
-    const root = node.getRootNode();
-    for (const sheet of [...(root.styleSheets || []), ...(root.adoptedStyleSheets || [])]) read(sheet, '');
-    return { list, unreadable };
-  };
-
-  const details = (id) => {
-    const node = element(id);
-    if (!node) return null;
-    const style = getComputedStyle(node);
-    const box = node.getBoundingClientRect();
-    const sides = (name, suffix = '') =>
-      ['top', 'right', 'bottom', 'left'].map((s) => parseFloat(style.getPropertyValue(`${name}-${s}${suffix}`)) || 0);
-    const margin = sides('margin');
-    const border = sides('border', '-width');
-    const padding = sides('padding');
-    const round = (value) => Math.round(Math.max(value, 0) * 10) / 10;
-    const wanted = [
-      'display', 'position', 'width', 'height', 'color', 'background-color', 'background-image',
-      'font-family', 'font-size', 'font-weight', 'line-height', 'text-align', 'flex-direction',
-      'justify-content', 'align-items', 'gap', 'grid-template-columns', 'overflow', 'z-index',
-      'opacity', 'border-radius', 'box-shadow', 'transform', 'cursor', 'visibility',
-    ];
-    return {
-      tag: node.localName,
-      attributes: [...node.attributes].map((a) => [a.name, cut(a.value, 2000)]),
-      box: {
-        x: Math.round(box.x),
-        y: Math.round(box.y),
-        width: round(box.width),
-        height: round(box.height),
-        content: [
-          round(box.width - border[1] - border[3] - padding[1] - padding[3]),
-          round(box.height - border[0] - border[2] - padding[0] - padding[2]),
-        ],
-        margin,
-        border,
-        padding,
-      },
-      rules: rules(node),
-      styles: wanted
-        .map((p) => [p, cut(style.getPropertyValue(p), 200)])
-        .filter(([, v]) => v && !['none', 'normal', 'auto', 'visible', 'static', '1'].includes(v)),
-      html: cut(node.outerHTML, 20000),
-    };
   };
 
   // Un sélecteur CSS qui ne désigne que cet élément.
@@ -252,7 +171,34 @@ globalThis.__petrelInspector ||= (() => {
     return true;
   };
 
-  return {
+  // Chaque modification laisse de quoi la défaire.
+  const undone = [];
+  const remember = (revert) => {
+    undone.push(revert);
+    if (undone.length > 200) undone.shift();
+  };
+  // Remettre un nœud exactement où il était.
+  const keepPlace = (node) => {
+    const parent = node.parentNode;
+    const after = node.nextSibling;
+    return () => parent.insertBefore(node, after?.parentNode === parent ? after : null);
+  };
+
+  const xpath = (id) => {
+    const parts = [];
+    for (let node = element(id); node; node = node.parentElement) {
+      const same = [...(node.parentNode?.children || [])].filter((n) => n.localName === node.localName);
+      parts.unshift(same.length > 1 ? `${node.localName}[${same.indexOf(node) + 1}]` : node.localName);
+    }
+    return '/' + parts.join('/');
+  };
+
+  const nameOf = (node) =>
+    node.localName +
+    (node.id ? '#' + node.id : '') +
+    (typeof node.className === 'string' && node.className.trim() ? '.' + node.className.trim().split(/\s+/)[0] : '');
+
+  Object.assign(api, {
     root: () => summary(document.documentElement),
     children: (id) => {
       const node = nodes.get(id);
@@ -263,24 +209,93 @@ globalThis.__petrelInspector ||= (() => {
       return list;
     },
     summary: (id) => (nodes.get(id)?.isConnected ? summary(nodes.get(id)) : null),
-    details,
+    // Le fil d'Ariane : les éléments de la racine à celui-ci.
+    crumbs: (id) => {
+      const list = [];
+      for (let n = element(id); n; n = n.parentElement) list.unshift({ id: idOf(n), label: cut(nameOf(n), 40) });
+      return list;
+    },
     highlight,
     unhighlight,
     at,
     pick,
     search,
     selector,
+    xpath,
+    jsPath: (id) => (element(id) ? `document.querySelector(${JSON.stringify(selector(id))})` : null),
     html: (id) => element(id)?.outerHTML ?? null,
+    scrollTo: (id) => {
+      element(id)?.scrollIntoView({ block: 'center', inline: 'center' });
+      return highlight(id);
+    },
+    // La place de l'élément dans la fenêtre, pour le photographier.
+    rect: (id) => {
+      const node = element(id);
+      if (!node) return null;
+      node.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      unhighlight();
+      const box = node.getBoundingClientRect();
+      return { x: box.x, y: box.y, width: box.width, height: box.height };
+    },
 
     // Modifications demandées depuis l'inspecteur.
     setAttribute: ({ id, name, value }) => {
-      element(id)?.setAttribute(name, value);
+      const node = element(id);
+      if (!node) return false;
+      const before = node.getAttribute(name);
+      try {
+        node.setAttribute(name, value);
+      } catch {
+        return false; // nom d'attribut impossible
+      }
+      remember(() => (before === null ? node.removeAttribute(name) : node.setAttribute(name, before)));
+      return true;
+    },
+    removeAttribute: ({ id, name }) => {
+      const node = element(id);
+      if (!node?.hasAttribute(name)) return false;
+      const before = node.getAttribute(name);
+      node.removeAttribute(name);
+      remember(() => node.setAttribute(name, before));
       return true;
     },
     setText: ({ id, value }) => {
       const node = nodes.get(id);
-      if (node?.nodeType === 1) node.textContent = value;
-      else if (node) node.nodeValue = value;
+      if (!node) return false;
+      if (node.nodeType === 1) {
+        const before = [...node.childNodes];
+        node.textContent = value;
+        remember(() => node.replaceChildren(...before));
+      } else {
+        const before = node.nodeValue;
+        node.nodeValue = value;
+        remember(() => (node.nodeValue = before));
+      }
+      return true;
+    },
+    // Un <template> analyse sans exécuter : les scripts collés ne partent pas.
+    setHTML: ({ id, value }) => {
+      const node = element(id);
+      if (!node?.parentElement) return false;
+      const holder = document.createElement('template');
+      holder.innerHTML = value;
+      const added = [...holder.content.childNodes];
+      const back = keepPlace(node);
+      node.replaceWith(holder.content);
+      remember(() => {
+        back();
+        for (const other of added) other.remove();
+      });
+      // Le premier élément obtenu : c'est lui que l'arbre doit resélectionner.
+      const first = added.find((other) => other.nodeType === 1);
+      return first ? idOf(first) : true;
+    },
+    duplicate: (id) => {
+      const node = element(id);
+      if (!node?.parentElement) return false;
+      const twin = node.cloneNode(true);
+      node.after(twin);
+      remember(() => twin.remove());
       return true;
     },
     addStyle: ({ id, css }) => {
@@ -288,7 +303,9 @@ globalThis.__petrelInspector ||= (() => {
       if (!node) return false;
       const before = node.style.cssText;
       node.style.cssText = `${before}${before && !before.trim().endsWith(';') ? ';' : ''} ${css}`;
-      return node.style.cssText !== before;
+      if (node.style.cssText === before) return false;
+      remember(() => (node.style.cssText = before));
+      return true;
     },
     hide: (id) => {
       const node = element(id);
@@ -305,8 +322,15 @@ globalThis.__petrelInspector ||= (() => {
     remove: (id) => {
       const node = nodes.get(id);
       if (!node || node === document.documentElement) return false;
+      const back = keepPlace(node);
       node.remove();
+      remember(back);
       return true;
+    },
+    undo: () => {
+      const revert = undone.pop();
+      revert?.();
+      return !!revert;
     },
     // Marque l'élément que la console appellera $0.
     mark: (id) => {
@@ -315,17 +339,4 @@ globalThis.__petrelInspector ||= (() => {
       if (node?.getRootNode() === document) node.setAttribute('data-petrel-0', '');
       return true;
     },
-
-    network: () =>
-      [...performance.getEntriesByType('navigation'), ...performance.getEntriesByType('resource')]
-        .slice(-600)
-        .map((e) => ({
-          url: cut(e.name, 600),
-          type: e.entryType === 'navigation' ? 'document' : e.initiatorType,
-          status: e.responseStatus || 0,
-          size: e.transferSize || e.encodedBodySize || 0,
-          start: Math.round(e.startTime),
-          time: Math.round(e.duration),
-        })),
-  };
-})();
+  });

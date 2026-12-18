@@ -10,6 +10,12 @@
 @property(nonatomic, copy) void (^onClose)(void);
 // Glissement de la barre d'outils : déplacement vertical en points, puis `done` au relâchement.
 @property(nonatomic, copy) void (^onResize)(CGFloat delta, BOOL done);
+@property(nonatomic, copy) void (^onLayout)(void);       // écran simulé ou bord d'ancrage changé
+@property(nonatomic, copy) void (^onOpen)(NSURL *url);  // ouvrir une adresse dans un onglet
+@property(nonatomic, readonly) NSSize deviceSize;       // zéro : la page prend toute la place
+@property(nonatomic, readonly) BOOL wantsRight;         // ancrage demandé
+- (void)placedRight:(BOOL)right;                        // ancrage obtenu (en bas si la fenêtre est étroite)
+- (BOOL)blocksScripts:(WKWebView *)web;
 
 - (void)openFor:(WKWebView *)target theme:(PTheme *)theme;
 - (void)follow:(WKWebView *)target;   // l'onglet affiché a changé

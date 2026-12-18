@@ -5,108 +5,20 @@
 <style>
   :root { color-scheme: {{SCHEME}}; --bg: {{BG}}; --fg: {{FG}}; --dim: {{DIM}}; --accent: {{ACCENT}}; --field: {{FIELD}};
           --line: color-mix(in srgb, var(--fg) 12%, transparent); }
-  * { box-sizing: border-box; }
-  [hidden] { display: none !important; }
-  html, body { height: 100%; margin: 0; }
-  body { display: flex; flex-direction: column; background: var(--bg); color: var(--fg);
-         font: 12px -apple-system, system-ui, sans-serif; overflow: hidden; cursor: default; }
-  header, .bar { display: flex; flex: none; align-items: center; gap: 4px; padding: 6px 8px;
-                 border-bottom: 1px solid var(--line); }
-  header { cursor: ns-resize; user-select: none; -webkit-user-select: none; }
-  .bar { padding: 3px 8px; }
-  button { font: inherit; color: var(--fg); background: none; border: 0; border-radius: 7px; padding: 4px 10px;
-           white-space: nowrap; }
-  .bar button { padding: 2px 8px; }
-  button:hover { background: var(--field); }
-  button.on { background: var(--accent); color: #fff; }
-  .spacer { flex: 1; }
-  /* Fenêtre étroite : la croix reste visible. */
-  @media (max-width: 560px) { header button { padding: 4px 6px; } #refresh, #reload { display: none; } }
-  input, textarea { font: 11.5px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--fg);
-                    background: var(--field); border: 0; outline: none; }
-  .bar input { flex: 1; min-width: 60px; padding: 3px 8px; border-radius: 6px; }
-  .note { color: var(--dim); white-space: nowrap; }
-  main { flex: 1; min-height: 0; display: flex; }
-  main > section { display: none; flex: 1; min-width: 0; min-height: 0; }
-  main > section.on { display: flex; }
-  #tree, #side, #log, #net td, #netdetail { font: 11.5px ui-monospace, SFMono-Regular, Menlo, monospace; }
-
-  .column { display: flex; flex-direction: column; flex: 1.5; min-width: 0; }
-  #tree { flex: 1; overflow: auto; padding: 6px 4px; white-space: nowrap; user-select: none;
-          -webkit-user-select: none; outline: none; }
-  #side { flex: 1; min-width: 0; overflow: auto; padding: 8px 10px; border-left: 1px solid var(--line);
-          user-select: text; -webkit-user-select: text; }
-  .row { display: flex; align-items: baseline; padding: 1px 4px; border-radius: 4px; }
-  .row:hover { background: var(--field); }
-  .row.on { background: color-mix(in srgb, var(--accent) 30%, transparent); }
-  .twist { width: 13px; flex: none; color: var(--dim); text-align: center; }
-  .kids { margin-left: 13px; }
-  .tag { color: var(--accent); font-weight: 600; }
-  .name { color: color-mix(in srgb, var(--accent) 55%, var(--fg)); }
-  .value { color: var(--dim); }
-  .comment { color: var(--dim); font-style: italic; }
-  input.edit { padding: 0 3px; border: 1px solid var(--accent); border-radius: 3px; min-width: 120px; }
-  h4 { margin: 10px 0 4px; font: 600 10px -apple-system, sans-serif; letter-spacing: .06em; color: var(--dim);
-       text-transform: uppercase; }
-  #side button, #netdetail button { font-family: -apple-system, system-ui, sans-serif; }
-  .actions { display: flex; flex-wrap: wrap; gap: 4px; }
-  .actions button { background: var(--field); padding: 2px 8px; font-size: 11px; }
-  .pair { white-space: pre-wrap; word-break: break-all; }
-  .swatch { display: inline-block; width: 9px; height: 9px; margin-right: 4px; border: 1px solid var(--line);
-            border-radius: 2px; }
-  .rule { margin: 0 0 6px; white-space: pre-wrap; word-break: break-all; }
-  .boxmodel { display: flex; justify-content: center; margin-top: 8px; text-align: center; font-size: 10px; }
-  .layer { padding: 2px 4px; border: 1px dashed var(--line); border-radius: 4px; }
-  .layer.margin { background: rgba(255, 160, 60, .14); }
-  .layer.border { background: rgba(255, 210, 60, .16); }
-  .layer.padding { background: rgba(90, 200, 120, .16); }
-  .layer .content { padding: 3px 14px; background: rgba(70, 150, 255, .2); border-radius: 3px; }
-  .layer .middle { display: flex; align-items: center; gap: 6px; }
-  .layer .title { color: var(--dim); text-align: left; }
-  #addstyle { width: 100%; padding: 4px 8px; border-radius: 6px; }
-
-  #console { flex-direction: column; }
-  #log { flex: 1; min-height: 0; overflow: auto; padding: 4px 0; user-select: text; -webkit-user-select: text; }
-  .line { display: flex; gap: 6px; padding: 3px 10px; border-bottom: 1px solid var(--line); }
-  .line .text { flex: 1; min-width: 0; white-space: pre-wrap; word-break: break-word; }
-  .count { flex: none; align-self: flex-start; min-width: 18px; padding: 0 5px; border-radius: 9px;
-           background: var(--accent); color: #fff; text-align: center; font-size: 10px; }
-  .warn { background: rgba(255, 180, 0, .14); }
-  .error { background: rgba(255, 70, 70, .14); }
-  .input { color: var(--dim); }
-  .hint { display: flex; gap: 8px; align-items: center; padding: 4px 10px; color: var(--dim);
-          font-family: -apple-system, sans-serif; }
-  #log[data-filter="error"] > :not(.error), #log[data-filter="warn"] > :not(.warn) { display: none; }
-  #input { flex: none; resize: none; border-top: 1px solid var(--line); padding: 8px 10px; max-height: 45%; }
-
-  #network { flex-direction: column; }
-  .split { display: flex; flex: 1; min-height: 0; }
-  .list { flex: 1.3; min-width: 0; overflow: auto; }
-  #netdetail { flex: 1; min-width: 0; overflow: auto; padding: 8px 10px; border-left: 1px solid var(--line);
-               user-select: text; -webkit-user-select: text; }
-  #netdetail pre { margin: 0; white-space: pre-wrap; word-break: break-all; font: inherit; }
-  table { border-collapse: collapse; width: 100%; table-layout: fixed; }
-  th { position: sticky; top: 0; background: var(--bg); text-align: left; font-weight: 600; color: var(--dim); }
-  th, td { padding: 3px 8px; border-bottom: 1px solid var(--line); overflow: hidden; white-space: nowrap;
-           text-overflow: ellipsis; }
-  tbody tr:hover { background: var(--field); }
-  tbody tr.on { background: color-mix(in srgb, var(--accent) 30%, transparent); }
-  tr.failed td { color: #ff6b6b; }
-  .num { text-align: right; width: 68px; }
-  .narrow { width: 60px; }
-  .kind { width: 74px; }
-  .flow { width: 18%; }
-  .bar-track { position: relative; height: 8px; }
-  .bar-fill { position: absolute; top: 0; bottom: 0; border-radius: 2px; background: var(--accent); min-width: 2px; }
-</style>
+{{STYLE}}</style>
 <header>
   <button data-tab="elements" class="on">Éléments</button>
   <button data-tab="console">Console</button>
   <button data-tab="network">Réseau</button>
+  <button data-tab="sources">Sources</button>
+  <button data-tab="storage">Stockage</button>
+  <button data-tab="audit">Analyse</button>
+  <button data-tab="tools">Outils</button>
   <span class="spacer"></span>
   <button id="pick" title="Choisir un élément dans la page">Sélectionner</button>
   <button id="refresh" title="Relire la page">Actualiser</button>
   <button id="reload" title="Recharger la page pour tout capturer">Recharger</button>
+  <button id="dock" title="Ancrer en bas ou à droite">⇆</button>
   <button id="close" title="Fermer l’inspecteur">✕</button>
 </header>
 <main>
@@ -116,43 +28,162 @@
         <input id="search" placeholder="Texte ou sélecteur CSS, puis Entrée" autocomplete="off" spellcheck="false">
         <span id="searchcount" class="note"></span>
       </div>
-      <div id="tree" tabindex="0" title="Flèches : se déplacer · H : masquer · ⌫ : supprimer · double-clic : modifier"></div>
+      <div id="tree" tabindex="0" title="Flèches : se déplacer · H : masquer · ⌫ : supprimer · ⌘Z : annuler · double-clic : modifier"></div>
+      <div id="crumbs"></div>
     </div>
-    <div id="side"></div>
+    <div class="column side">
+      <div class="bar">
+        <button data-side="styles" class="on">Styles</button>
+        <button data-side="computed">Calculé</button>
+        <button data-side="box">Disposition</button>
+        <button data-side="access">Accessibilité</button>
+      </div>
+      <div id="side"></div>
+    </div>
   </section>
+
   <section id="console">
     <div class="bar">
       <button data-level="all" class="on">Tout</button>
       <button data-level="error">Erreurs</button>
       <button data-level="warn">Alertes</button>
-      <span class="spacer"></span>
+      <button data-level="info">Infos</button>
+      <button data-level="log">Logs</button>
+      <input id="logsearch" placeholder="Filtrer les messages" autocomplete="off" spellcheck="false">
+      <button id="keeplog" title="Garder les messages en changeant d’onglet">Garder</button>
+      <button id="times" title="Montrer l’heure">Heures</button>
+      <button id="copylog">Copier</button>
+      <button id="savelog">Enregistrer</button>
       <button id="clear">Effacer</button>
     </div>
     <div id="log"></div>
-    <textarea id="input" rows="1" placeholder="JavaScript, puis Entrée (⇧Entrée : ligne) · $0 : élément choisi"
+    <div id="complete" hidden></div>
+    <textarea id="input" rows="1" placeholder="JavaScript, puis Entrée (⇧Entrée : ligne · Tab : compléter) · $0 $_ $$ $x"
               autocomplete="off" spellcheck="false"></textarea>
   </section>
+
   <section id="network">
     <div class="bar">
       <button data-kind="all" class="on">Tout</button>
       <button data-kind="fetch">Fetch</button>
+      <button data-kind="doc">Doc</button>
       <button data-kind="script">JS</button>
       <button data-kind="css">CSS</button>
       <button data-kind="img">Images</button>
+      <button data-kind="font">Polices</button>
+      <button data-kind="media">Média</button>
+      <button data-kind="ws">WS</button>
+      <button data-kind="failed">Échecs</button>
       <input id="netsearch" placeholder="Filtrer les adresses" autocomplete="off" spellcheck="false">
+      <button id="keepnet" title="Garder les requêtes d’une page à l’autre">Garder</button>
+      <button id="har" title="Exporter au format HAR">HAR</button>
+      <button id="clearnet">Effacer</button>
       <span id="total" class="note"></span>
     </div>
     <div class="split">
       <div class="list"><table>
         <thead><tr>
-          <th class="narrow">Statut</th><th class="narrow">Méth.</th><th>Adresse</th><th class="kind">Type</th>
-          <th class="num">Taille</th><th class="num">Durée</th><th class="flow">Chronologie</th>
+          <th class="narrow" data-sort="status">Statut</th><th class="narrow" data-sort="method">Méth.</th>
+          <th data-sort="url">Adresse</th><th class="kind" data-sort="type">Type</th>
+          <th class="num" data-sort="size">Taille</th><th class="num" data-sort="time">Durée</th>
+          <th class="flow" data-sort="start">Chronologie</th>
         </tr></thead>
         <tbody id="net"></tbody>
       </table></div>
       <div id="netdetail" hidden></div>
     </div>
   </section>
+
+  <section id="sources">
+    <div id="sourcelist" class="files"></div>
+    <div class="column">
+      <div class="bar">
+        <input id="codesearch" placeholder="Chercher, puis Entrée" autocomplete="off" spellcheck="false">
+        <span id="codecount" class="note"></span>
+        <button id="everywhere" title="Chercher dans tous les fichiers">Partout</button>
+        <button id="pretty">Mettre en forme</button>
+        <button id="copycode">Copier</button>
+        <button id="savecode">Enregistrer</button>
+        <button id="opencode">Ouvrir</button>
+      </div>
+      <div id="code"></div>
+    </div>
+  </section>
+
+  <section id="storage">
+    <div class="bar">
+      <button data-area="cookies" class="on">Cookies</button>
+      <button data-area="local">Local</button>
+      <button data-area="session">Session</button>
+      <button data-area="databases">IndexedDB</button>
+      <button data-area="caches">Caches</button>
+      <button data-area="workers">Service workers</button>
+      <span class="spacer"></span>
+      <button id="clearsite" title="Cookies, stockage et cache de ce site">Vider les données du site</button>
+    </div>
+    <div id="stored" class="scroll"></div>
+  </section>
+
+  <section id="audit">
+    <div class="bar">
+      <button id="analyse" class="on">Analyser la page</button>
+      <button id="fps">Mesurer la fluidité</button>
+      <button id="copyreport">Copier le rapport</button>
+      <span class="spacer"></span>
+      <span id="auditnote" class="note"></span>
+    </div>
+    <div id="report" class="scroll"></div>
+  </section>
+
+  <section id="tools">
+    <div id="toolbox" class="scroll">
+      <h4>Écran</h4>
+      <div class="group">
+        <select id="device"></select>
+        <input id="devicewidth" type="number" min="200" placeholder="largeur">
+        <span>×</span>
+        <input id="deviceheight" type="number" min="200" placeholder="hauteur">
+        <button id="rotate">Pivoter</button>
+      </div>
+      <h4>Se présenter comme</h4>
+      <div class="group"><select id="agentname"></select></div>
+      <h4>Rendu</h4>
+      <div class="group">
+        <label>Couleurs <select id="scheme"><option value="">Automatique</option><option value="light">Clair</option><option value="dark">Sombre</option></select></label>
+        <label>Média <select id="media"><option value="">Écran</option><option value="print">Impression</option></select></label>
+        <label>JavaScript <select id="scripts"><option value="">Actif</option><option value="off">Bloqué (recharge)</option></select></label>
+      </div>
+      <h4>Aides sur la page</h4>
+      <div class="group">
+        <button data-aid="contours">Contours</button>
+        <button data-aid="grille">Grille 8 px</button>
+        <button data-aid="regle">Règle</button>
+        <button data-aid="images">Images sans texte</button>
+        <button data-aid="sanscss">Sans CSS</button>
+        <button data-aid="edition">Écrire dans la page</button>
+      </div>
+      <h4>Capturer</h4>
+      <div class="group">
+        <button id="shotview">Partie visible (PNG)</button>
+        <button id="shotpage">Page entière (PDF)</button>
+        <button id="eyedropper">Pipette</button>
+        <span id="color" class="note"></span>
+      </div>
+      <h4>Recommencer</h4>
+      <div class="group">
+        <button id="hardreload">Recharger sans cache</button>
+        <button id="wipe">Vider les données du site</button>
+      </div>
+      <div id="toolnote" class="note"></div>
+    </div>
+  </section>
 </main>
+<div id="dialog" hidden>
+  <div class="box">
+    <h4 id="dialogtitle"></h4>
+    <textarea id="dialogtext" spellcheck="false"></textarea>
+    <div class="actions"><button id="dialogok">Appliquer (⌘Entrée)</button><button id="dialogcancel">Annuler</button></div>
+  </div>
+</div>
 <script>
 {{SCRIPT}}</script>

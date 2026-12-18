@@ -104,6 +104,7 @@ WKUserScript *PrintScript() {
   PDownloadsPanel *_downloadsPanel;
   PInspector *_inspector;
   CGFloat _inspectorHeight;  // 0 : la proportion par défaut
+  CGFloat _inspectorWidth;   // ancré à droite, même règle
   PQuickSettings *_quick;
   PKeePass *_keepass;
   NSDate *_lastPagePrint;
@@ -234,7 +235,10 @@ WKUserScript *PrintScript() {
   _inspector = [[PInspector alloc] init];
   _inspector.onClose = ^{ [weakFind closeInspector]; };
   _inspector.onResize = ^(CGFloat delta, BOOL done) { [weakFind resizeInspector:delta done:done]; };
+  _inspector.onLayout = ^{ [weakFind relayoutAnimated:YES]; };
+  _inspector.onOpen = ^(NSURL *url) { [weakFind openTab:url select:YES]; };
   _inspectorHeight = Setting(@"inspector.height").doubleValue;
+  _inspectorWidth = Setting(@"inspector.width").doubleValue;
 
   __weak PBrowser *weakSelf = self;
   _root.onResize = ^{ [weakSelf relayoutAnimated:NO]; };
@@ -1085,13 +1089,40 @@ WKUserScript *PrintScript() {
   }
 }
 
-// La barre d'outils de l'inspecteur se glisse ; la hauteur choisie est gardée.
+// La barre d'outils de l'inspecteur se glisse ; la taille choisie est gardée.
 - (void)resizeInspector:(CGFloat)delta done:(BOOL)done {
   if (!_inspector.open) return;
-  _inspectorHeight = NSHeight(_inspector.view.frame) - delta;
+  BOOL right = NSHeight(_inspector.view.frame) > NSWidth(_inspector.view.frame) && _inspector.wantsRight;
+  CGFloat *chosen = right ? &_inspectorWidth : &_inspectorHeight;
+  *chosen = (right ? NSWidth(_inspector.view.frame) : NSHeight(_inspector.view.frame)) - delta;
   [self relayoutAnimated:NO];
-  _inspectorHeight = NSHeight(_inspector.view.frame);  // bornée à la place disponible
-  if (done) SetSetting(@"inspector.height", [NSString stringWithFormat:@"%.0f", _inspectorHeight]);
+  *chosen = right ? NSWidth(_inspector.view.frame) : NSHeight(_inspector.view.frame);  // bornée à la place disponible
+  if (done) SetSetting(right ? @"inspector.width" : @"inspector.height", [NSString stringWithFormat:@"%.0f", *chosen]);
+}
+
+// L'inspecteur prend le bas ou la droite de la page ; en petite fenêtre, la page garde sa part.
+- (NSRect)placeInspector:(NSRect)web {
+  BOOL right = _inspector.wantsRight && web.size.width >= 640;
+  if (right) {
+    CGFloat wanted = _inspectorWidth > 0 ? _inspectorWidth : round(web.size.width * 0.42);
+    CGFloat width = MAX(320, MIN(wanted, web.size.width - 320));
+    _inspector.view.frame = NSMakeRect(NSMaxX(web) - width, NSMinY(web), width, web.size.height);
+    web.size.width -= width + 8;
+  } else {
+    CGFloat wanted = _inspectorHeight > 0 ? _inspectorHeight : round(web.size.height * 0.45);
+    CGFloat floor = MIN(200, round(web.size.height * 0.6));
+    CGFloat height = MAX(floor, MIN(wanted, web.size.height - 208));
+    _inspector.view.frame = NSMakeRect(NSMinX(web), NSMaxY(web) - height, web.size.width, height);
+    web.size.height -= height + 8;
+  }
+  [_inspector placedRight:right];
+  NSSize device = _inspector.deviceSize;  // « Outils » : la page aux dimensions d'un appareil, au milieu
+  if (device.width > 0 && device.height > 0) {
+    CGFloat width = MIN(device.width, web.size.width), height = MIN(device.height, web.size.height);
+    web = NSMakeRect(NSMinX(web) + round((web.size.width - width) / 2),
+                     NSMinY(web) + round((web.size.height - height) / 2), width, height);
+  }
+  return web;
 }
 
 // Clic droit « Inspecter l'élément » : le point arrive dans le repère de la vue web.
@@ -1259,13 +1290,7 @@ WKUserScript *PrintScript() {
     self->_background.frame = bounds;
     self->_chromeHost.frame = bounds;
     NSRect web = [self->_layout layoutInBounds:bounds];
-    if (self->_inspector.open) {  // l'inspecteur prend le bas ; en petite fenêtre, la page garde 40 %
-      CGFloat wanted = self->_inspectorHeight > 0 ? self->_inspectorHeight : round(web.size.height * 0.45);
-      CGFloat floor = MIN(200, round(web.size.height * 0.6));
-      CGFloat height = MAX(floor, MIN(wanted, web.size.height - 208));
-      self->_inspector.view.frame = NSMakeRect(NSMinX(web), NSMaxY(web) - height, web.size.width, height);
-      web.size.height -= height + 8;
-    }
+    if (self->_inspector.open) web = [self placeInspector:web];
     self->_webCard.frame = web;
     self->_webCard.layer.cornerRadius = self->_layout.webRadius;
     self->_webCard.layer.borderWidth = self->_layout.webRadius > 0 ? 1 : 0;
@@ -1498,6 +1523,16 @@ WKUserScript *PrintScript() {
 }
 
 #pragma mark - WKNavigationDelegate
+
+- (void)webView:(WKWebView *)web
+    decidePolicyForNavigationAction:(WKNavigationAction *)action
+                        preferences:(WKWebpagePreferences *)preferences
+                    decisionHandler:(void (^)(WKNavigationActionPolicy, WKWebpagePreferences *))handler {
+  if ([_inspector blocksScripts:web]) preferences.allowsContentJavaScript = NO;
+  [self webView:web
+      decidePolicyForNavigationAction:action
+                      decisionHandler:^(WKNavigationActionPolicy policy) { handler(policy, preferences); }];
+}
 
 - (void)webView:(WKWebView *)web
     decidePolicyForNavigationAction:(WKNavigationAction *)action

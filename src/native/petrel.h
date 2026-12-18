@@ -48,6 +48,7 @@ char *petrel_inspector_page(const char *background, const char *text, const char
                             const char *field, int dark);
 char *petrel_inspector_agent(void);
 char *petrel_inspector_console(void);
+char *petrel_inspector_eval(void);
 char *petrel_version(void);
 char *petrel_update_url(void);
 char *petrel_releases_url(void);
@@ -96,6 +97,8 @@ inline NSURL *Resolve(NSString *text) {
   return string ? [NSURL URLWithString:string] : nil;
 }
 
+// Une place libre dans Téléchargements : « nom 2.ext » plutôt que d'écraser.
+NSURL *FreeDownloadURL(NSString *name);
 inline NSString *Display(NSString *url) { return Own(petrel_display(url.UTF8String)) ?: @""; }
 // Mode fantôme (builds de débogage, PETREL_HEADLESS=1) : rien n'apparaît à l'écran, pas d'icône dans le
 // Dock, pas de vol de focus, pas de son. Les tests tournent pendant que la machine sert à autre chose.

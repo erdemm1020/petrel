@@ -625,6 +625,11 @@ pub extern "C" fn petrel_inspector_console() -> *mut c_char {
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn petrel_inspector_eval() -> *mut c_char {
+    give(inspector::EVAL.to_owned())
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn petrel_version() -> *mut c_char {
     give(update::CURRENT.to_owned())
 }

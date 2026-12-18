@@ -1,5 +1,6 @@
 #import "inspector.h"
 
+#import "inspector_data.h"
 #import "widgets.h"
 
 using namespace petrel;
@@ -19,6 +20,8 @@ WKContentWorld *AgentWorld() {
   PFlippedView *_box;
   WKWebView *_panel;
   __weak WKWebView *_target;
+  BOOL _right;        // le panneau est réellement à droite
+  BOOL _blockScripts;
   PTheme *_theme;
   BOOL _ready;       // l'interface est chargée
   NSArray *_pending;  // chemin à révéler dès qu'elle l'est
@@ -32,11 +35,56 @@ WKContentWorld *AgentWorld() {
     _box.layer.masksToBounds = YES;
     _box.layer.borderWidth = 1;
     _scripted = [NSHashTable weakObjectsHashTable];
+    _wantsRight = [Setting(@"inspector.dock") isEqualToString:@"right"];
   }
   return self;
 }
 
 - (NSView *)view { return _box; }
+- (BOOL)blocksScripts:(WKWebView *)web { return _blockScripts && web == _target; }
+
+- (void)placedRight:(BOOL)right {
+  if (right == _right) return;
+  _right = right;
+  [self tellDock];
+}
+
+- (void)tellDock {
+  if (_ready) [self call:@"petrel.docked(side)" arguments:@{@"side" : _right ? @"right" : @"bottom"}];
+}
+
+// Ce que « Outils » a changé sur la page ne survit pas à l'inspecteur.
+- (void)resetEmulation {
+  _target.customUserAgent = nil;
+  _target.appearance = nil;
+  _target.mediaType = nil;
+  _blockScripts = NO;
+  if (!NSEqualSizes(_deviceSize, NSZeroSize)) {
+    _deviceSize = NSZeroSize;
+    if (_onLayout) _onLayout();
+  }
+}
+
+- (void)emulate:(NSDictionary *)state {
+  auto text = [state](NSString *key) -> NSString * {
+    NSString *value = state[key];
+    return [value isKindOfClass:NSString.class] && value.length ? value : nil;
+  };
+  auto length = [state](NSString *key) -> CGFloat {
+    NSNumber *value = state[key];
+    return [value isKindOfClass:NSNumber.class] ? MAX(0, MIN(value.doubleValue, 4000)) : 0;
+  };
+  _target.customUserAgent = text(@"agent");
+  NSString *scheme = text(@"scheme");
+  _target.appearance =
+      scheme ? [NSAppearance appearanceNamed:[scheme isEqualToString:@"dark"] ? NSAppearanceNameDarkAqua
+                                                                               : NSAppearanceNameAqua]
+             : nil;
+  _target.mediaType = text(@"media");
+  _blockScripts = [state[@"blockScripts"] isEqual:@YES];
+  _deviceSize = NSMakeSize(length(@"width"), length(@"height"));
+  if (_onLayout) _onLayout();
+}
 - (BOOL)open { return _panel != nil; }
 
 - (void)openFor:(WKWebView *)target theme:(PTheme *)theme {
@@ -95,7 +143,8 @@ WKContentWorld *AgentWorld() {
 - (void)detach {
   WKUserContentController *content = _target.configuration.userContentController;
   [self agent:@"pick" argument:@NO done:nil];
-  [self agent:@"unhighlight" argument:nil done:nil];
+  [self agent:@"cleanup" argument:nil done:nil];
+  [self resetEmulation];
   [_target evaluateJavaScript:@"window.__petrelQuiet = true" completionHandler:nil];  // plus rien à lire
   [content removeScriptMessageHandlerForName:kConsoleHandler contentWorld:WKContentWorld.pageWorld];
   [content removeScriptMessageHandlerForName:kPickHandler contentWorld:AgentWorld()];
@@ -151,19 +200,7 @@ WKContentWorld *AgentWorld() {
 }
 
 - (void)evaluate:(NSString *)source done:(void (^)(id))done {
-  static NSString *const kBody =
-      @"const marked = document.querySelector('[data-petrel-0]');"
-       "if (marked) { marked.removeAttribute('data-petrel-0'); globalThis.$0 = marked; }"
-       "const format = v => { try { if (typeof v === 'string') return JSON.stringify(v);"
-       "if (v instanceof Element) return v.outerHTML.slice(0, 2000);"
-       "if (typeof v === 'function') return String(v).slice(0, 2000);"
-       "if (v instanceof Error) return String(v.stack || v);"
-       "if (v && typeof v === 'object') return JSON.stringify(v, null, 2) ?? String(v);"
-       "return String(v); } catch (e) { return String(v); } };"
-       "try { let r = (0, eval)(src); if (r && typeof r.then === 'function') r = await r;"
-       "return { ok: true, text: format(r).slice(0, 20000) }; }"
-       "catch (e) { return { ok: false, text: String(e) }; }";
-  [_target callAsyncJavaScript:kBody
+  [_target callAsyncJavaScript:Own(petrel_inspector_eval())
                      arguments:@{@"src" : source}
                        inFrame:nil
                 inContentWorld:WKContentWorld.pageWorld
@@ -188,6 +225,7 @@ WKContentWorld *AgentWorld() {
 
 - (void)webView:(WKWebView *)web didFinishNavigation:(WKNavigation *)navigation {
   _ready = YES;
+  [self tellDock];
   if (_pending) [self call:@"setTimeout(() => petrel.reveal(chain), 250)" arguments:@{@"chain" : _pending}];
   _pending = nil;
 }
@@ -241,9 +279,24 @@ WKContentWorld *AgentWorld() {
   } else if ([command isEqualToString:@"resized"]) {
     if (_onResize) _onResize(0, YES);
   } else if ([command isEqualToString:@"reload"]) {
-    [_target reload];
+    if ([body[@"hard"] isEqual:@YES]) {
+      [_target reloadFromOrigin];
+    } else {
+      [_target reload];
+    }
   } else if ([command isEqualToString:@"close"]) {
     if (_onClose) _onClose();
+  } else if ([command isEqualToString:@"emulate"] && [body[@"state"] isKindOfClass:NSDictionary.class]) {
+    [self emulate:body[@"state"]];
+  } else if ([command isEqualToString:@"dock"]) {
+    _wantsRight = [body[@"side"] isEqual:@"right"];
+    SetSetting(@"inspector.dock", _wantsRight ? @"right" : @"bottom");
+    if (_onLayout) _onLayout();
+  } else if ([command isEqualToString:@"open"] && [body[@"url"] isKindOfClass:NSString.class]) {
+    NSURL *url = [NSURL URLWithString:body[@"url"]];
+    if (url && [@[ @"http", @"https" ] containsObject:url.scheme.lowercaseString ?: @""] && _onOpen) _onOpen(url);
+  } else if (request) {
+    RunInspectorData(_target, command ?: @"", body, ^(id value) { [weakSelf reply:request value:value]; });
   }
 }
 
